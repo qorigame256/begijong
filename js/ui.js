@@ -183,6 +183,7 @@
           <label class="chk"><input type="checkbox" data-g="enabled" ${cfg.enabled ? "checked" : ""}>使う</label>
           <label class="chk"><input type="checkbox" data-g="showToAll" ${cfg.showToAll ? "checked" : ""}>ほかの参加者にも見せる</label>
           <button type="button" class="pill rates-btn ${rates ? "on" : ""}" data-rates="toggle">和了率</button>
+          <button type="button" class="pill" data-reset>初期値に戻す</button>
           ${rates ? `<div class="rates">
             <div class="rates-head"><span>運ごとの和了率</span><button type="button" class="clr" data-rates="close">閉じる</button></div>
             <table>${Rig.LUCKS.map(l => `<tr><th>${LUCK_LABEL[l]}</th><td><i style="width:${Rig.LUCK_RATE[l] * 2}%"></i></td><td>${Rig.LUCK_RATE[l]}%</td></tr>`).join("")}</table>
@@ -200,6 +201,13 @@
       const cfg = settings.rig;
       const rt = e.target.closest("[data-rates]");
       if (rt) { rates = rt.dataset.rates === "toggle" ? !rates : false; return draw(); }
+      // 4席の運・役・放銃しにくく・配牌・ツモ・出ない牌・配牌の近さを初期値へ戻す（本人の注文 2026-12-01）。「使う」「ほかの参加者にも見せる」は残す
+      if (e.target.closest("[data-reset]")) {
+        if (!confirm("4人分の牌操作（運・役・配牌・ツモ・出ない牌など）を初期値に戻します。")) return;
+        cfg.seats = Rig.defaultConfig().seats;
+        active = null;
+        return changed();
+      }
       const bulk = e.target.closest(".palette [data-bulk]");
       if (bulk && active) {
         // 仲間の牌を1枚ずつ、入るだけ入れる（枚数の上限を超える分と、出ない牌にもう入っている牌は入れない）
@@ -266,7 +274,9 @@
   let hoverId = null, hoverKind = null; // マウスが乗っている自分の手牌の id と、乗っている牌の種類（手牌以外も）
   let focusWait = null; // 役と点数を出している待ち牌の種類
   const riichiMemo = new Map(); // 立直して切ったときの待ち（切る牌の id ごと。packet が変わったら捨てる）
-  const auto = { win: false, tsumogiri: false, noCall: false }; // 補助ボタン。局が始まるたびに切へ戻す
+  const auto = { win: true, tsumogiri: false, noCall: false }; // 補助ボタン。局が始まるたびに戻す（resetAuto。自動和了は入、ほかは切）
+  /** 補助ボタンを局の始まりの状態へ戻す（自動和了だけ入。本人決定 2026-12-01。仕様書 6章⑫） */
+  function resetAuto() { auto.win = true; auto.tsumogiri = auto.noCall = false; }
   const DEF_CLS = ["", "kabe", "suji", "gen"], DEF_LABEL = ["", "壁", "スジ", "現物"]; // 手牌の下の守りの印（Assist.DEF の値ごと）
   const UKE_TILES_MAX = 24; // 帯の「進む牌」に牌を並べる上限の枚数。25枚以上は枚数だけ（仕様書 6章）
   // 期待値（仕様書 6章⑬）。自分が切る番ごとに、裏の Worker（ev-worker.js）で計算する
@@ -322,7 +332,7 @@
     asst = callAsst = null; hoverId = hoverKind = focusWait = null;
     stopEv();
     mlog = mh = null;
-    auto.win = auto.tsumogiri = auto.noCall = false;
+    resetAuto();
     mark.game = mark.last = null; mark.pending = false; mark.n = 0; mark.round = []; mark.listOpen = false;
     $("#reviewModal").classList.add("hidden");
     drawAux();
@@ -360,7 +370,7 @@
     // 局が変わった。つなぎ直しで局の始まりのできごとが飛んでも、補助ボタンと「迷った」の一覧を戻す（仕様書 6章⑫・6.11章）
     if (p.round !== seenRound) {
       seenRound = p.round;
-      auto.win = auto.tsumogiri = auto.noCall = false;
+      resetAuto();
       mark.pending = false; mark.last = null; mark.round = []; mark.listOpen = false; // 前の局の打牌には、もう印を付けない
       drawAux();
     }
@@ -524,7 +534,7 @@
     return `<div class="seat pos${pos}">
       ${riverHtml(seat, dora)}
       <div class="plate ${seat === v.oya ? "oya" : ""} ${turn ? "turn" : ""}"><span class="wind">${wind}</span>${score}</div>
-      ${v.riichi[seat] ? '<div class="stick"></div>' : ""}
+      <div class="stick-slot"></div>${v.riichi[seat] ? '<div class="stick"></div>' : ""}
       <div class="hand">${hand}</div>
       <div class="melds">${v.melds[seat].map(m => meldHtml(m, seat)).join("")}</div>
       ${pos !== 0 && mode !== "solo" ? `<div class="pname"><span>${esc(v.names[seat])}</span></div>` : ""}

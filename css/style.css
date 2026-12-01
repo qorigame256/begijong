@@ -188,8 +188,18 @@ button { font-family: inherit; color: inherit; }
   border-radius: 99px; background: linear-gradient(90deg, transparent, #ffe08a, transparent);
   box-shadow: 0 0 calc(var(--u) * 1.4) #ffd76a; animation: lastglow 1s ease-in-out infinite alternate; animation-delay: var(--sync, 0s);
 }
+/* 立直棒の置き場（本人の注文 2026-12-01「中央の四角を広げてリーチ棒置き場を作って」）: 中央の四角を 24u → 28u に広げ、
+   点数の札と四角の縁の間に、いつも見える溝を4辺に置く。立直した人の棒はその溝に収める。
+   溝と棒は押しても中央の四角を押したことにする（pointer-events: none。点差の表示） */
+.stick-slot {
+  position: absolute; left: calc(var(--u) * 41.5); width: calc(var(--u) * 17); top: calc(var(--u) * 61.85); height: calc(var(--u) * 1.65);
+  border-radius: 99px; pointer-events: none;
+  background: rgba(0, 0, 0, .45); border: 1px solid rgba(216, 181, 106, .35);
+  box-shadow: inset 0 calc(var(--u) * 0.2) calc(var(--u) * 0.4) rgba(0, 0, 0, .7);
+}
 .stick {
-  position: absolute; left: calc(var(--u) * 42.5); width: calc(var(--u) * 15); top: calc(var(--u) * 62.4); height: calc(var(--u) * 1.15);
+  pointer-events: none;
+  position: absolute; left: calc(var(--u) * 42.5); width: calc(var(--u) * 15); top: calc(var(--u) * 62.1); height: calc(var(--u) * 1.15);
   border-radius: 99px; background: linear-gradient(#ffffff, #d9d9d9);
   box-shadow: 0 calc(var(--u) * 0.2) calc(var(--u) * 0.4) rgba(0, 0, 0, .5);
 }
@@ -238,7 +248,13 @@ button { font-family: inherit; color: inherit; }
   background: linear-gradient(135deg, #d9c8ff, #8f6bff); color: #1c0f45; box-shadow: 0 0 calc(var(--u) * 0.8) #a98bff;
 }
 /* 触れている牌と同じ種類の牌。animation を止めない（最後の捨て牌の落ちて着く動き .drop が、光が外れたときに最初からやり直しになる） */
-#board .tile.same .face { outline: calc(var(--u) * 0.3) solid #7fe7ff; outline-offset: calc(var(--u) * -0.05); }
+/* 2026-12-01 本人の注文「もっとわかりやすく、見やすく」: 前は 0.3u の水色の縁だけ（牌の内側）。太い縁を外へ出し、牌の地を水色に染め、外へ光らせる */
+#board .tile.same .face {
+  outline: calc(var(--u) * 0.5) solid #3fd8ff; outline-offset: calc(var(--u) * 0.05);
+  background: linear-gradient(165deg, #effcff 0%, #c9f1ff 65%, #9fdcf2 100%);
+  filter: drop-shadow(0 0 calc(var(--u) * 0.7) rgba(63, 216, 255, .95));
+}
+#board .tile.same:not(.ask) { z-index: 2; } /* 太くした縁と光が、隣の牌の下に隠れないように */
 
 /* 手牌の上の帯（シャンテン数の札・フリテン・進む牌・待ち・狙える役） */
 .assist {
@@ -358,13 +374,14 @@ button { font-family: inherit; color: inherit; }
 
 /* 中央 */
 .center {
-  position: absolute; left: calc(var(--u) * 38); top: calc(var(--u) * 38); width: calc(var(--u) * 24); height: calc(var(--u) * 24);
+  /* 2026-12-01 に 38u・24u から広げた（立直棒の置き場 .stick-slot を中に入れるため）。下の縁 64u は捨て牌の始まり（64.2u）の手前 */
+  position: absolute; left: calc(var(--u) * 36); top: calc(var(--u) * 36); width: calc(var(--u) * 28); height: calc(var(--u) * 28);
   border-radius: calc(var(--u) * 2.4);
   background: linear-gradient(160deg, rgba(12, 30, 26, .94), rgba(4, 12, 11, .94));
   border: 1px solid rgba(216, 181, 106, .6);
   box-shadow: 0 calc(var(--u) * 0.6) calc(var(--u) * 2.4) rgba(0, 0, 0, .6), inset 0 0 calc(var(--u) * 2.5) rgba(216, 181, 106, .14);
 }
-.center .core { position: absolute; inset: calc(var(--u) * 4.7); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 0.45); }
+.center .core { position: absolute; inset: calc(var(--u) * 6.7); /* 中の置き場所は広げる前と同じ（42.7u〜57.3u） */ display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 0.45); }
 .center .round {
   font-family: var(--serif); font-weight: 700; font-size: calc(var(--u) * 3.1); line-height: 1.1; letter-spacing: .08em;
   background: linear-gradient(#fff3c9, #d8b56a 60%, #a8823a); -webkit-background-clip: text; background-clip: text; color: transparent;
