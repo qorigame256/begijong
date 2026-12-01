@@ -10,7 +10,7 @@
  *   t.submit(seat, { t: "next" })              局の結果を見終えた
  *   t.setConnected(seat, bool)                 切断中の人の席は CPU が代わりに打つ。戻ったらいまの状態を送り直す
  *   t.resync(seat)                             その席へいまの状態を送り直す
- *   t.endPackets()                             終局したとき切れていた人の席の、最後の packet {席: packet}（戻ってきたら送る）
+ *   t.endPackets()                             人の席（席0を除く）の最後の packet {席: packet}（届いたと返事が来るまで、名乗り直すたびに送る）
  *   t.setRig(config) / t.setOpenHands(bool) / t.stop()
  *
  * 人の席へ送る packet（JSON にできる値だけ。袋の中身は入れない。ほかの席の手は open だけ）:
@@ -123,7 +123,9 @@
         try {
           const a = await mo.M.decide(mo.client, mo.logs[s], view, o, extra);
           if (a) return a;
-          if (this.mortalStats.misses.length < 20) this.mortalStats.misses.push(mo.M.lastMiss);
+          // 理由ごとに 20 件まで残す（全体で 20 件にすると、許している「記録なし」で埋まり、あとの想定外の理由を tools/mortal-check.js が見落とす）
+          const miss = mo.M.lastMiss, why = miss ? miss.why : "?";
+          if (this.mortalStats.misses.filter(m => (m ? m.why : "?") === why).length < 20) this.mortalStats.misses.push(miss);
         } catch (e) {
           if (this.mortalStats.errors.length < 20) this.mortalStats.errors.push(String(e && e.message || e).slice(0, 300));
         }
@@ -213,12 +215,15 @@
       this.evSent[seat] = this.g.events.length;
       this._sendTo(seat, true);
     }
-    /** 終局したとき切れていた人の席へ、戻ってきたら送る最後の状態 {席: packet}（最終順位を見せるため。仕様書 5章）。終局していなければ空。 */
+    /**
+     * 人の席（席0を除く）へ、届いたと分かるまで送り直す最後の状態 {席: packet}（最終順位を見せるため。仕様書 5章）。終局していなければ空。
+     * つながっている席も入れる（部屋主の回線が切れている間に終局すると、送ったつもりの最後の画面が届いていない）。
+     */
     endPackets() {
       const out = {};
       if (this.g.phase !== "gameEnd") return out;
-      for (let s = 0; s < 4; s++) {
-        if (!this.human[s] || this.connected[s]) continue;
+      for (let s = 1; s < 4; s++) {
+        if (!this.human[s]) continue;
         this.evSent[s] = this.g.events.length; // いない間のできごとは飛ばす（resync と同じ）
         out[s] = this._packet(s, true);
       }
@@ -300,6 +305,11 @@
             const acts = {};
             for (const s of cpus) acts[s] = await this._cpuDecide(s, pend[s], extra);
             if (my !== this.token) return;
+            // 待つ間に「放銃しにくく」（guard）が入った席からのロンは、いまの設定で決め直す（仕様書 6.10章。Mortal の答えより優先）
+            const now = this._cpuExtra();
+            for (const s of cpus) {
+              if (acts[s] && acts[s].type === "ron" && pend[s] && now.noRonFrom.includes(pend[s].from)) acts[s] = Cpu.decide(g.view(s), pend[s], now);
+            }
             for (const s of cpus) if (g.pending === pend && pend[s] && !(s in g.responses) && !this._isHuman(s)) g.act(s, acts[s]);
             this.dirty = true;
             if (g.pending === pend && this._pendingSeats().some(s => this._isHuman(s))) await this._wait();

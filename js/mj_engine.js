@@ -288,6 +288,8 @@
    */
   function shapeReadings(c, melds, win, tsumo, bakaze, jikaze) {
     const out = [];
+    // 手の中の枚数が和了形の枚数（14 − 3 × 副露の数。カンも3枚と数える）でなければ和了形ではない（七対子・国士無双・九蓮宝燈は枚数を見ないため）
+    if (c.reduce((s, n) => s + n, 0) !== 14 - 3 * melds.length) return out;
     const menzen = melds.every(m => m.type === "ankan");
     const allC = c.slice();
     for (const m of melds) {
@@ -496,7 +498,10 @@
       res.base = basePoints(res.han, res.fu, res.yakuman);
       res.pay = payment(res.base, ctx.oya, ctx.tsumo);
       res.points = res.pay.total;
-      if (!best || res.points > best.points || (res.points === best.points && res.han > best.han)) best = res;
+      // 同じ点数なら役満（九蓮宝燈など）を数え役満より先に取り、次に翻数の多い読み方を取る
+      let better = !best || res.points > best.points;
+      if (!better && res.points === best.points) better = !!res.yakuman !== !!best.yakuman ? !!res.yakuman : res.han > best.han;
+      if (better) best = res;
     }
     return best;
   }
@@ -569,6 +574,7 @@
       this.lastTsumo = null;
       this.lastDiscard = null;
       this.lastKakan = null;
+      this.lastAnkan = null; // 暗槓した直後（国士無双は暗槓をロンできる。和了牌は暗槓した牌）
       this.results = [];
       // チー出しの読み（CLAUDE.md「チー出しの読み」）。席ごとに、いま効いている読み {safe, called, consumed, discard} か null
       this.chiReads = [null, null, null, null];
@@ -584,6 +590,7 @@
           this.tilesLeft--;
           this.lastTsumo = { actor: a, pai: e.pai };
           this.lastKakan = null;
+          this.lastAnkan = null;
           break;
         case "dahai":
           removeTile(this.hands[a], e.pai);
@@ -594,6 +601,7 @@
           this.afterKan = -1;
           this.lastDiscard = { actor: a, pai: e.pai };
           this.lastKakan = null;
+          this.lastAnkan = null;
           if (this.pendingChi[a]) {
             const pc = this.pendingChi[a];
             const safe = pc.furiten ? -1 : chiReadSafe(pc.consumed.concat([pc.called]), e.pai);
@@ -627,6 +635,7 @@
           this.ippatsu.fill(false);
           this.anyCall = true;
           this.afterKan = a;
+          this.lastAnkan = { actor: a, pai: e.consumed[0] };
           break;
         case "kakan": {
           removeTile(this.hands[a], e.pai);
@@ -676,7 +685,7 @@
       let winPai;
       if (tsumo) winPai = hand[hand.length - 1];
       else {
-        winPai = this.lastKakan ? this.lastKakan.pai : this.lastDiscard.pai;
+        winPai = this.lastKakan ? this.lastKakan.pai : this.lastAnkan ? this.lastAnkan.pai : this.lastDiscard.pai;
         hand.push(winPai);
       }
       const melds = this.melds[a].map(engineMeld);
@@ -941,6 +950,8 @@
     if (input.hand.length !== 14 - 3 * nMelds) throw new Error(`打牌の前の手牌は ${14 - 3 * nMelds} 枚のはずです（${input.hand.length} 枚）`);
     const H = counts34(input.hand);
     const Haka = akaCounts(input.hand);
+    // 赤5は1色に1枚（雀魂の段位戦）。手の中の赤5は色ごとに1ビットで持つので、同じ色の赤5が2枚ある手は数え間違える。計算しない
+    for (let s = 0; s < 3; s++) if (Haka[s] + ((input.visAka || [])[s] || 0) > 1) throw new Error(`赤5${"mps"[s]} が ${Haka[s] + ((input.visAka || [])[s] || 0)} 枚あります（1枚まで）`);
     const W0 = new Int8Array(34);
     let S = 0;
     for (let k = 0; k < 34; k++) {
@@ -949,6 +960,19 @@
       S += W0[k];
     }
     const W0aka = [0, 1, 2].map(s => Math.max(0, 1 - ((input.visAka || [])[s] || 0) - Haka[s]));
+    /**
+     * 牌 k の山の残り（前提3）。手の中が ck 枚（赤5は akaMask）のとき [合計, そのうち赤5]。
+     * 5は普通の5と赤5を別々に「4 − 見えている − max(いまの手, 計算を始めたときの14枚)」で数えて足す
+     * （まとめて数えると、普通の5を切って赤5を引いた手で、使い切った普通の5を1枚残っているとみなしてしまう）。
+     */
+    function wallLeft(k, ck, akaMask) {
+      const s = fiveSuit(k);
+      if (s < 0) return [W0[k] - Math.max(0, ck - H[k]), 0];
+      const a = (akaMask >> s) & 1;
+      const red = Math.max(0, W0aka[s] - Math.max(0, a - Haka[s]));
+      const normal = Math.max(0, W0[k] - W0aka[s] - Math.max(0, ck - a - (H[k] - Haka[s])));
+      return [normal + red, red];
+    }
     const T = input.draws;
     // ツモの確率の分母 S − j（j < T）が0以下になる入力は計算できない（見えている牌か山の残りの数え方の誤り）
     if (S < T) throw new Error(`見えていない牌（${S}枚）が残りのツモ回数（${T}回）より少なくなっています（見えている牌か山の残り枚数の誤り）`);
@@ -1010,12 +1034,12 @@
     // ----- 和了したときの点数（同じ和了形は1回だけ数える） -----
     const winMap = new PairMap();
     const winInfos = [];
-    function uraDistribution(c14) {
+    function uraDistribution(c14, aka14) {
       const n = input.dora.length; // 裏ドラ表示牌の数 = ドラ表示牌の数
       if (!opt.ura || n === 0) return [1];
       let W = 0;
       const w = new Array(34);
-      for (let x = 0; x < 34; x++) { w[x] = Math.max(0, W0[x] - Math.max(0, c14[x] - H[x])); W += w[x]; }
+      for (let x = 0; x < 34; x++) { w[x] = Math.max(0, wallLeft(x, c14[x], aka14)[0]); W += w[x]; }
       const one = [0, 0, 0, 0, 0];
       for (let x = 0; x < 34; x++) if (w[x] > 0) { const d = doraOf(x); one[c14[d] + meldTiles[d]] += w[x] / W; }
       let dist = [1];
@@ -1049,7 +1073,7 @@
         };
         const info = { dama: pts(0, 0), damaHaitei: pts(1, 0), riichi: null };
         if (menzen) {
-          const ura = uraDistribution(c14);
+          const ura = uraDistribution(c14, aka14);
           const ev = (ipp, hai) => {
             let e = 0;
             for (let u = 0; u < ura.length; u++) if (ura[u]) e += ura[u] * pts(1 + ipp + hai, u);
@@ -1088,7 +1112,7 @@
       }
       const trStart = nT;
       for (let k = 0; k < 34; k++) {
-        const w = W0[k] - Math.max(0, c[k] - H[k]);
+        const [w, wRed] = wallLeft(k, c[k], aka);
         if (w <= 0) continue;
         const X = SUIT_OF[k];
         const codeX1 = codes[X] + POW5[RANK_OF[k]];
@@ -1102,7 +1126,6 @@
         }
         const useful = sh14 < sh;
         const s5 = fiveSuit(k);
-        const wRed = s5 >= 0 ? Math.max(0, W0aka[s5] - Math.max(0, ((aka >> s5) & 1) - Haka[s5])) : 0;
         c[k]++;
         codes14[0] = codes[0]; codes14[1] = codes[1]; codes14[2] = codes[2]; codes14[3] = codes[3];
         codes14[X] = codeX1;

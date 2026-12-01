@@ -51,7 +51,8 @@
     verbGain.gain.value = 0.32;
     verb.connect(verbGain).connect(master);
     const bgmBus = ctx.createGain(), seBus = ctx.createGain();
-    bgmBus.gain.value = 0.3; seBus.gain.value = 0.9;
+    const SE_GAIN = 0.9;
+    bgmBus.gain.value = 0.3; seBus.gain.value = SE_GAIN;
     bgmBus.connect(master); seBus.connect(master);
 
     const noiseBuf = (() => {
@@ -269,7 +270,7 @@
       };
     }
     return {
-      out, bgmBus, seBus,
+      out, bgmBus, seBus, SE_GAIN,
       get style() { return style; },
       setStyle(s) { if (STYLE[s]) style = s; },
       track,
@@ -325,7 +326,18 @@
     get playing() { return cur ? cur.mode : null; },
     get state() { return ctx ? ctx.state : "none"; },
     setStyle(s) { if (STYLES.includes(s)) { styleName = s; sync(); } },
-    setLevel(l) { if (LEVELS.includes(l)) { level = l; sync(); } },
+    setLevel(l) {
+      if (!LEVELS.includes(l)) return;
+      level = l;
+      // 「なし」にしたら、鳴っている途中の効果音（和了の和音など、先まで予約した分）もすぐ消す
+      if (ctx && eng) {
+        const g = eng.seBus.gain, t = ctx.currentTime;
+        g.cancelScheduledValues(t);
+        g.setValueAtTime(g.value, t);
+        g.linearRampToValueAtTime(l === "off" ? 0 : eng.SE_GAIN, t + 0.03);
+      }
+      sync();
+    },
     bgm(mode) { want = mode || null; sync(); },
     se(name) {
       if (!ctx || ctx.state !== "running" || level === "off") return;

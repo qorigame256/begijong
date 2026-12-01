@@ -144,7 +144,7 @@
   function tenpaiInfo(c13, melds, aka, ctx, vis, riverKinds) {
     const nm = melds.length, waits = [];
     for (let k = 0; k < 34; k++) {
-      if (c13[k] >= 4) continue;
+      // 手に4枚ある牌も待ちに数える（牌操作の写しの5枚目でロンできる。game.js の waits(seat, true) と同じ。残りは見えている牌から 0 枚になる）
       c13[k]++;
       const win = MJ.shanten(c13, nm) === -1;
       c13[k]--;
@@ -410,7 +410,7 @@
    * type14: ポン・チーのあと（3n+2 枚で、1枚切る）か。大明槓のあとは 3n+1 枚。
    * 1シャンテン以内なら、進む牌を引く → 切る → 待つ、を全部たどって確かめる（exact）。それより遠いときは chances の目安で見る。
    */
-  function yakuAfter(c, melds, ctx, vis, type14) {
+  function yakuAfter(c, melds, ctx, vis, type14, ban = []) { // ban: 鳴いた直後に切れない牌の種類（喰い替え）。最初の1枚だけに効く
     const nm = melds.length;
     // 和了り方 = 最後の聴牌の形 × 和了牌 × ロン・ツモ。ways はその数、seen は役ごとの「その役が付く和了り方」の数
     const seen = new Map(), done = new Set();
@@ -448,17 +448,26 @@
         c13[u]--;
       }
     };
-    function from14(c14, s) { // 切ったあとのいちばん良いシャンテン数が s（0 か 1）の14枚型
+    function from14(c14, s, no = []) { // 切ったあとのいちばん良いシャンテン数が s（0 か 1）の14枚型。no の種類は切らない
       for (let d = 0; d < 34; d++) {
-        if (!c14[d]) continue;
+        if (!c14[d] || no.includes(d)) continue;
         c14[d]--;
         if (MJ.shanten(c14, nm) === s) (s === 0 ? tenpai13 : from13)(c14);
         c14[d]++;
       }
     }
-    const s = Math.max(0, MJ.shanten(c, nm));
+    let s = Math.max(0, MJ.shanten(c, nm));
+    if (type14 && ban.length) { // 切れない牌を除いて、切ったあとのいちばん良いシャンテン数を数え直す
+      s = INF;
+      for (let d = 0; d < 34; d++) {
+        if (!c[d] || ban.includes(d)) continue;
+        c[d]--;
+        s = Math.min(s, Math.max(0, MJ.shanten(c, nm)));
+        c[d]++;
+      }
+    }
     if (s <= 1) {
-      if (type14) from14(c, s); else if (s === 0) tenpai13(c); else from13(c);
+      if (type14) from14(c, s, ban); else if (s === 0) tenpai13(c); else from13(c);
       const order = Object.keys(YAKU);
       const yaku = [...seen].map(([name, n]) => ({ yaku: name, label: yakuLabel(name, ctx), sure: n === ways }))
         .sort((a, b) => (b.sure ? 1 : 0) - (a.sure ? 1 : 0) || order.indexOf(a.yaku) - order.indexOf(b.yaku));
@@ -496,14 +505,14 @@
       const c2 = c.slice();
       for (const t of own) c2[kindOf(t)]--;
       const m2 = melds.concat([{ type, tile: Math.min(k, ...own.map(kindOf)) }]);
-      const y = yakuAfter(c2, m2, ctx, vis, type !== "minkan");
+      const y = yakuAfter(c2, m2, ctx, vis, type !== "minkan", type !== "minkan" ? kuikaeKinds(type, k, own.map(kindOf)) : []);
       return { own, advances: MJ.shanten(c2, nm + 1) < s0, noYaku: !y.ok, exact: y.exact, yaku: y.yaku };
     };
     return {
       loseRiichi: ms.every(m => m.type === "ankan"),
       pon: o.pon.map(own => one("pon", own)),
       chi: o.chi.map(own => one("chi", own)),
-      kan: o.kan ? one("minkan", hand.filter(t => kindOf(t) === k)) : null,
+      kan: o.kan ? one("minkan", hand.filter(t => kindOf(t) === k).slice(0, 3)) : null, // 同じ牌が4枚以上あっても、出すのは3枚（game.js と同じ。残りは手に残る）
     };
   }
 
@@ -544,7 +553,9 @@
     const ctx = ctxOf(view, myRiichi(view));
     const rows = [];
     if (o.ron) {
-      const info = tenpaiInfo(c, melds, akaOf(hand, ms), ctx, vis, riverSet(view));
+      // 河底撈魚・槍槓だけで役が付くロンもある（game.js の _score と同じ条件）
+      const rctx = Object.assign({}, ctx, { chankan: !!o.chankan, houtei: !o.chankan && view.liveLeft === 0 });
+      const info = tenpaiInfo(c, melds, akaOf(hand, ms), rctx, vis, riverSet(view));
       const w = info && info.waits.find(x => x.k === k);
       rows.push({ type: "ron", own: [], shanten: -1, total: 0, noYaku: false, yaku: [], ron: w ? w.ron : null });
     }

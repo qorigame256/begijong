@@ -336,6 +336,9 @@
         if (extra) { this._dropOne(pool); return id; }
         this.reserved.delete(id);
         if (pool.includes(id)) return this._takeId(pool, id);
+        // 取り置きした牌が先にほかの席へ引かれていた（袋の残りが全部取り置きのとき、_free は袋の全部から選ぶ）。袋に無い牌と同じく写しを渡す
+        this._dropOne(pool);
+        return this._extraId(spec);
       }
       const blocked = this._blocked(seat);
       // 守り: 他家の当たり牌を引かない（2 と 3 で使う）

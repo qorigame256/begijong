@@ -251,6 +251,7 @@
   let session = 0; // 対局の画面を出し直すたびに増やす（古い待ちを止める）
   let lastAsk = -1, sentAsk = -1; // 最後に見た問い・答えを送った問い
   let shownRound = -1, confirmedRound = -1, resultRound = -1; // 結果を出した局・「次へ」を押した局・いま結果を出している局
+  let seenRound = -1; // 最後に届いた packet の局（局が変わったら補助ボタンと「迷った」の一覧を戻す）
   let finalShown = false;
   let uiMode = "normal"; // normal | riichi（立直で切る牌を選ぶ）| choose（鳴き方・槓する牌を選ぶ）
   let choices = [];
@@ -292,13 +293,30 @@
   }
   const roundName = o => `${WIND[o.bakaze]}${o.kyoku + 1}局`;
 
+  /**
+   * 補助ボタンが卓の左に並ぶ置き方で、卓の左の空きがボタンの幅（ふつうの大きさで約 100px ＋ 卓との間 10px）より狭ければ、
+   * body に aux-tight を付けて小さくする（style.css。仕様書 6章⑫）。卓は真ん中に置いてあるので、空き＝(body の幅 − 卓の幅) ÷ 2。
+   * どちらも回転（縦持ちのスマホ）の影響を受けない clientWidth・offsetWidth で測る。
+   */
+  function fitAux() {
+    const aux = $("#aux"), tbl = $("#table");
+    if (!aux || !tbl) return;
+    document.body.classList.remove("aux-tight");
+    // 卓の左に右寄せで並べる置き方だけ align-items が stretch でない（左上・下の置き方は stretch。flex-end は Chrome が別の名前で返すことがあるので、stretch で見分ける。
+    // right は位置を決めた部品だと auto でも px で返るので見ない）
+    const leftSide = getComputedStyle(aux).alignItems !== "stretch";
+    document.body.classList.toggle("aux-tight", leftSide && (document.body.clientWidth - tbl.offsetWidth) / 2 < 112);
+  }
+  window.addEventListener("resize", fitAux);
+
   /** 対局の画面を出して、packet を受け取れるようにする。send: 自分の行動の送り先。 */
   function openGame(send) {
+    requestAnimationFrame(fitAux); // 画面を出したあとで測る
     session++;
     port = send;
     pkt = v = null;
     lastAsk = sentAsk = -1;
-    shownRound = confirmedRound = resultRound = -1;
+    shownRound = confirmedRound = resultRound = seenRound = -1;
     finalShown = false;
     uiMode = "normal"; choices = []; selected = null; setDiff(false);
     asst = callAsst = null; hoverId = hoverKind = focusWait = null;
@@ -328,6 +346,7 @@
     hideOverlay();
     $("#rigModal").classList.add("hidden");
     $("#assistModal").classList.add("hidden");
+    $("#openModal").classList.add("hidden"); // 手牌を開ける確かめの窓（開いたまま対局を閉じると、ホームに残って次の対局の設定を変えてしまう）
     $("#game").classList.add("hidden");
     $("#home").classList.remove("hidden");
     document.body.classList.remove("in-game");
@@ -336,7 +355,15 @@
   function receive(p) {
     if (!port) return;
     const CALL = { chi: "チー", pon: "ポン", minkan: "カン", ankan: "カン", kakan: "カン" };
+    const prev = v; // 1つ前の packet の view（立直後に進行役が代わりに切った番を、振り返りの一覧に入れるのに使う）
     pkt = p; v = p.view; ME = v.seat;
+    // 局が変わった。つなぎ直しで局の始まりのできごとが飛んでも、補助ボタンと「迷った」の一覧を戻す（仕様書 6章⑫・6.11章）
+    if (p.round !== seenRound) {
+      seenRound = p.round;
+      auto.win = auto.tsumogiri = auto.noCall = false;
+      mark.pending = false; mark.last = null; mark.round = []; mark.listOpen = false; // 前の局の打牌には、もう印を付けない
+      drawAux();
+    }
     if (p.retry) sentAsk = -1;
     if (p.ask !== lastAsk || !v.options) { lastAsk = p.ask; uiMode = "normal"; selected = null; choices = []; }
     if (mortalOk) {
@@ -349,13 +376,15 @@
     for (const e of p.events) {
       if (e.t === "start") {
         bubble(-1, roundName(e) + (e.honba ? ` ${e.honba}本場` : ""), "round");
-        auto.win = auto.tsumogiri = auto.noCall = false;
-        mark.pending = false; mark.last = null; mark.round = []; mark.listOpen = false; // 前の局の打牌には、もう印を付けない
-        drawAux();
         Sound.se("start");
       } else if (e.t === "call") { bubble(e.seat, CALL[e.type]); Sound.se("call"); }
       else if (e.t === "discard") {
         Sound.se("discard");
+        // 立直後で選ぶことの無い番は、進行役が問いを出さずにツモ切りする（table.js の _auto）。その番も「自動で切り」として一覧に入れる（仕様書 6.11章）
+        if (e.seat === ME && e.tsumogiri && prev && prev.seat === ME && prev.turn === ME && !prev.options && prev.drawn === e.id && prev.riichi[ME]) {
+          const o = { kind: "turn", discards: [e.id], riichi: [], tsumo: false, ankan: [], kakan: [], kyushu: false };
+          noteAnswer({ type: "discard", id: e.id }, true, Object.assign({}, prev, { options: o }));
+        }
         if (e.riichi) { bubble(e.seat, "リーチ"); Sound.se("riichi"); }
       } else if (e.t === "roundEnd" && v.result) {
         ended = true;
@@ -508,7 +537,7 @@
     riichiMemo.clear();
     const a = myAssist();
     if (v) requestHint(); // 振り返りに残すため、アシストが全部切でも聞く
-    if (!v || !(a.cut || a.hand || a.guard)) return;
+    if (!v || !(a.cut || a.hand || a.guard)) return stopEv(); // 全部切なら計算中の期待値も止める（仕様書 6章「切にすると計算もしない」）
     // アシストの計算でつまずいても、対局は止めない（表示だけを出さない）
     try { asst = Assist.analyze(v); if (a.guard) callAsst = Assist.callInfo(v); } catch (e) { console.error(e); asst = callAsst = null; }
     requestEv();
@@ -651,7 +680,8 @@
       if (f.tenpai && a.hand) return h + (f.tenpai.furiten ? '<span class="a-pill bad">フリテンになる</span>' : "") + waitsHtml(f.tenpai);
       if (!a.cut) return h;
       // 進む牌が多いとき（UKE_TILES_MAX 枚を超える）は、牌を並べず枚数だけ（本人決定 2026-11-20）
-      const uke = f.d.total > UKE_TILES_MAX ? [] : f.d.uke.filter(u => u.left > 0);
+      // 切ると聴牌になる牌では、和了牌は残り0枚でも出す（仕様書 6章 A2「和了牌と残り枚数」）
+      const uke = f.d.total > UKE_TILES_MAX ? [] : f.d.uke.filter(u => u.left > 0 || f.tenpai);
       return h + `<span class="a-lab">進む牌</span>${uke.map(u => `<span class="a-uke">${kindTile(u.k)}<i>${u.left}</i></span>`).join("")}<span class="a-sum">${f.d.total}枚</span>`;
     }
     if (!a.hand) return h;
@@ -791,7 +821,7 @@
       mark.game.scenes.sort((a, b) => a.n - b.n);
     } else if (mark.game) mark.game.scenes = mark.game.scenes.filter(s => s !== l.scene);
     l.marked = on;
-    if (mark.game) { reviews = Review.put(reviews, mark.game); saveReviews(); }
+    if (mark.game) { reviews = Review.put(loadReviews(), mark.game); saveReviews(); } // ほかのタブで消した分を書き戻さないよう、保存先を読み直してから入れる
   }
   function onMark() {
     const st = markState();
@@ -800,11 +830,17 @@
     drawMark();
   }
   /** 自分が切った・鳴きの問いに答えた（submit から。auto: 立直後のツモ切り・補助ボタンが答えた）。その場面を覚え、答える前に押していたら印を付ける。 */
-  function noteAnswer(action, auto) {
-    let sc;
-    try { sc = Review.scene(v, action, hintNow()); } catch (e) { console.error(e); return; }
-    sc.n = ++mark.n;
-    mark.last = { scene: sc, marked: false, auto: !!auto };
+  function noteAnswer(action, auto, view) {
+    addNote(makeNote(action, auto, view));
+  }
+  /** 答えた場面を作る（まだ覚えない。送れたときだけ addNote で覚える）。作れなければ null。 */
+  function makeNote(action, auto, view) {
+    try { return { scene: Review.scene(view || v, action, view ? null : hintNow()), auto: !!auto }; } catch (e) { console.error(e); return null; }
+  }
+  function addNote(note) {
+    if (!note) return;
+    note.scene.n = ++mark.n;
+    mark.last = { scene: note.scene, marked: false, auto: note.auto };
     mark.round.push(mark.last);
     if (mark.pending) { mark.pending = false; setMarked(true); }
   }
@@ -842,11 +878,17 @@
   function submit(action, auto) {
     if (!canInput()) return;
     const ask = pkt.ask;
-    if (action.type === "discard" && v.options.kind === "turn") noteAnswer(action, auto);
-    else if (v.options.kind === "call" && !auto) noteAnswer(action);
+    // 場面は答える前の view で作り、送れたときだけ覚える（送れなかった答えは、つなぎ直したあとで答え直す。仕様書 6.11章）
+    let note = null;
+    if (action.type === "discard" && v.options.kind === "turn") note = makeNote(action, auto);
+    else if (v.options.kind === "call" && !(auto && action.type === "pass")) note = makeNote(action, auto); // 除くのは自動の見送りだけ（自動和了のロンは場面にする。仕様書 6.11章の鳴きの対象）
     sentAsk = ask; uiMode = "normal"; selected = null; choices = [];
+    stopEv(); // 答えたら期待値の計算も止める（次の packet を待たない）
     render();
-    port({ t: "act", ask, action });
+    // 参加者は net.send がつながっていないと false。1人用・部屋主は送り先が卓なので必ず届く。
+    // 送れなかったときは「迷った」の予約（mark.pending）も残り、答え直した場面に付く
+    const sent = port({ t: "act", ask, action }) !== false;
+    if (sent && note) { addNote(note); drawMark(); }
   }
   function choose(list) {
     if (list.length === 1) return submit(list[0].action);
@@ -1033,10 +1075,10 @@
   const pointsText = w => [String(MJ.payment(w.base, w.oya, w.tsumo).total), "点"];
   function scoresHtml(res, tags) {
     const cells = [0, 1, 2, 3].map(pos => {
-      const s = (ME + pos) % 4, d = res.deltas[s];
+      const s = (ME + pos) % 4, d = Number(res.deltas[s]); // 参加者には部屋主から届いた値なので、数として出す（文字を HTML として読ませない）
       return `<div class="cell">
         <div class="name">${WIND[(s - v.oya + 4) % 4]}　${esc(v.names[s])}</div>
-        <div class="val">${res.after[s]}</div>
+        <div class="val">${Number(res.after[s])}</div>
         <div class="delta ${d > 0 ? "plus" : d < 0 ? "minus" : ""}">${d > 0 ? "+" + d : d < 0 ? d : ""}</div>
         ${tags ? `<div class="tag">${tags[s] || ""}</div>` : ""}
       </div>`;
@@ -1088,9 +1130,9 @@
   }
   function showFinal() {
     const f = v.final;
-    const lines = f.order.map((s, i) => `<div class="line ${s === ME ? "me" : ""}" data-seat="${s}">
+    const lines = f.order.map((s, i) => `<div class="line ${s === ME ? "me" : ""}" data-seat="${Number(s)}">
       <span class="no">${i + 1}位</span><span class="nm">${esc(v.names[s])}<span class="rt"></span></span>
-      <span class="sc">${f.scores[s]}</span><span class="pt">${f.points[i] > 0 ? "+" : ""}${f.points[i].toFixed(1)}</span></div>`).join("");
+      <span class="sc">${Number(f.scores[s])}</span><span class="pt">${f.points[i] > 0 ? "+" : ""}${Number(f.points[i]).toFixed(1)}</span></div>`).join(""); // 参加者には部屋主から届いた値なので、数として出す（文字を HTML として読ませない）
     const my = session;
     modal(`<div class="card"><div class="res-head">終局</div><div class="rank">${lines}</div>
       <div class="card-foot">
@@ -1161,7 +1203,7 @@
   const rvGame = () => reviews.games.find(g => g.id === rv.gid) || null;
   /** gid: 開く対局（null なら一覧から）。 */
   function openReview(gid) {
-    reviews = gid && mark.game && mark.game.id === gid ? reviews : loadReviews(); // ほかのタブで増えた分も見えるように読み直す
+    reviews = loadReviews(); // ほかのタブで増えた・消した分も見えるように読み直す（対局中の分も setEntry で保存済み）
     syncMark();
     rv.gid = gid; rv.idx = 0; rv.fromList = !gid; rv.sel = null;
     drawReview();
@@ -1183,6 +1225,8 @@
   function closeReview() {
     $("#reviewModal").classList.add("hidden");
     stopRvEv();
+    // 終局の板から開いて場面を全部消したら、終局の板の「振り返り」も消す（押しても開く対局が無い）
+    if (!(mark.game && mark.game.scenes.length)) for (const b of overlay.querySelectorAll("[data-review]")) b.remove();
   }
   function stopRvEv() {
     if (rvWorker) { rvWorker.terminate(); rvWorker = null; }
@@ -1348,14 +1392,20 @@
   $("#reviewBody").addEventListener("input", e => {
     const t = e.target.closest("[data-rv-memo]"), g = rvGame();
     if (!t || !g || !g.scenes[rv.idx]) return;
-    g.scenes[rv.idx].memo = Review.memoText(t.value);
-    saveReviews();
+    const sc = g.scenes[rv.idx];
+    sc.memo = Review.memoText(t.value);
+    // 保存は読み直した記録のその場面にだけ当てる（ほかのタブで消した場面を書き戻さない）。
+    // 画面の記録（reviews）は差し替えない（差し替えると場面の期待値を打つたびに計算し直す）
+    const fresh = loadReviews(), fg = fresh.games.find(x => x.id === g.id), fs = fg && fg.scenes.find(x => x.n === sc.n);
+    if (!fs) return;
+    fs.memo = sc.memo;
+    try { localStorage.setItem(REVIEW_STORE, JSON.stringify(fresh)); } catch (err) { /* 保存できなくても続ける */ }
   });
   $("#reviewBody").addEventListener("click", e => {
     const del = e.target.closest("[data-rv-del]");
     if (del) {
       if (!confirm("この対局の振り返りを消しますか？（元に戻せません）")) return;
-      reviews = { v: 1, games: reviews.games.filter(g => g.id !== del.dataset.rvDel) };
+      reviews = { v: 1, games: loadReviews().games.filter(g => g.id !== del.dataset.rvDel) };
       saveReviews();
       syncMark();
       drawReview();
@@ -1365,10 +1415,11 @@
       const g = rvGame(), sc = g && g.scenes[rv.idx];
       if (!sc || !confirm("この場面を振り返りから消しますか？（元に戻せません）")) return;
       stopRvEv();
-      reviews = Review.drop(reviews, g.id, sc.n);
+      reviews = Review.drop(loadReviews(), g.id, sc.n);
       saveReviews();
       syncMark();
-      if (!rvGame()) rv.gid = null; // 最後の場面だったら対局ごと消えるので一覧へ
+      if (!rvGame()) { rv.gid = null; rv.fromList = true; } // 最後の場面だったら対局ごと消えるので一覧へ（そこから開いた対局にも「一覧へ」を出す）
+      else rv.idx = Math.min(rv.idx, rvGame().scenes.length - 1);
       rv.sel = null;
       drawReview();
       return drawHome();
@@ -1403,6 +1454,7 @@
   function startGame() {
     if (mode === "guest") return;
     stopTable();
+    $("#openModal").classList.add("hidden"); // 前の対局の終局で開いたままの「手牌を開ける」の窓を、「もう一度」の対局へ持ち越さない
     mode = room ? "host" : "solo";
     const game = { length: settings.length, rig: settings.rig };
     if (PARAMS.has("seed")) game.seed = +PARAMS.get("seed");
@@ -1433,7 +1485,8 @@
       onEnd(sum) { // 1人用は戦績に数えない
         if (!room) return;
         try { recordStats(sum, my.gid); } catch (e) { console.error(e); } // 戦績でつまずいても、部屋は対局の終わりへ進める
-        // 終局したとき切れていた人には、戻ってきたら最後の画面を1回だけ送る（仕様書 5章）
+        // 席にいた人へ、最後の画面を届いたと返事（got）が来るまで、名乗り直すたびに送る（仕様書 5章。
+        // 終局のとき切れていた人と、部屋主の回線が切れていて届かなかった人のため。つながっている人はすぐ got を返す）
         const ended = table.endPackets();
         for (const s of Object.keys(ended)) if (room.seatId[s]) room.missed.set(room.seatId[s], { gid: my.gid, p: ended[s] });
         room.playing = false; dropOffline(); sendLobby();
@@ -1485,6 +1538,7 @@
     closed: "部屋が閉じられました", replaced: "ほかの画面で開いています", bad: "接続できません",
   };
   const BADGE_RETRY = "つなぎ直しています";
+  const HOST_AWAY = "部屋主を待っています";
   /** 右上の接続の札（text が空なら隠す）。 */
   function setBadge(text) {
     const el = $("#netBadge");
@@ -1498,7 +1552,7 @@
       code: saved ? saved.code : randomText(6, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"),
       key: saved ? saved.key : randomText(32, "abcdefghijklmnopqrstuvwxyz0123456789"),
       members: [], seatId: [null, null, null, null], playing: false, gid: 0, status: "connecting", pick: 0, net: null,
-      missed: new Map(), // 参加者の id → 終局したとき切れていたその人へ送る最後の画面 {gid, p}
+      missed: new Map(), // 参加者の id → 届いたと返事が来ていない最後の画面 {gid, p}
     };
     try { sessionStorage.setItem(ROOM_STORE, JSON.stringify({ code: room.code, key: room.key })); } catch (e) { /* 覚えられなくても続ける */ }
     const mine = room;
@@ -1547,13 +1601,18 @@
       const seat = gameSeatOf(id);
       if (seat > 0 && table) { table.setConnected(seat, true); table.resync(seat); } // 戻ってきた人へ、いまの状態を送り直す
       else if (!room.playing && room.missed.has(id)) {
-        // 切れている間に対局が終わった人へ、最後の画面を1回だけ送る（部屋の様子より先に送る。参加者は対局が終わった画面なら部屋へ戻らない）
+        // 最後の画面がまだ届いていない人へ送る（部屋の様子より先に送る。参加者は対局が終わった画面なら部屋へ戻らない）。
+        // 消すのは got が来たとき（送ってすぐ切れると届かないため）
         const x = room.missed.get(id);
-        room.missed.delete(id);
         room.net.send({ t: "state", gid: x.gid, p: x.p }, id);
       }
       sendLobby();
       return drawHome();
+    }
+    if (d.t === "got") { // 最後の画面が届いた
+      const x = room.missed.get(id);
+      if (x && x.gid === d.gid) room.missed.delete(id);
+      return;
     }
     if (d.t === "bye") return memberLeft(id, true);
     const seat = gameSeatOf(id);
@@ -1603,26 +1662,31 @@
   const JOIN_CODE = /^[A-Z2-9]{6}$/.test(PARAMS.get("room") || "") ? PARAMS.get("room") : null;
   let guest = null; // {net, status, lobby, gid}
   const JOIN_STORE = "settai-mahjong-joined"; // 参加したあとでページを読み込み直したら、そのまま入り直すため（タブごと）
-  function guestId() {
-    // 同じ端末なら、つなぎ直しても同じ席へ戻れるように覚えておく
-    const key = "settai-mahjong-id" + AS;
+  /** 端末に覚えた乱数の文字列（無ければ作って覚える。覚えられなければ毎回作る）。 */
+  function storedRandom(key, n) {
+    const make = () => randomText(n, "abcdefghijklmnopqrstuvwxyz0123456789");
     try {
-      let id = localStorage.getItem(key);
-      if (!/^[a-z0-9]{16,64}$/.test(id || "")) { id = randomText(24, "abcdefghijklmnopqrstuvwxyz0123456789"); localStorage.setItem(key, id); }
-      return id;
-    } catch (e) { return randomText(24, "abcdefghijklmnopqrstuvwxyz0123456789"); }
+      let s = localStorage.getItem(key);
+      if (!/^[a-z0-9]{16,64}$/.test(s || "")) { s = make(); localStorage.setItem(key, s); }
+      return s;
+    } catch (e) { return make(); }
   }
+  // 同じ端末なら、つなぎ直しても同じ席へ戻れるように覚えておく。id は部屋主へ渡る。
+  // 鍵（guestKey）は中継所だけが見て、同じ id でも鍵が違えば入れない（仕様書 5章。ほかの部屋の部屋主が id を知っても席を引き継げないように）
+  const guestId = () => storedRandom("settai-mahjong-id" + AS, 24);
+  const guestKey = () => storedRandom("settai-mahjong-gkey" + AS, 32);
   function joinRoom() {
     if (guest || !JOIN_CODE || !relayUrl()) return;
     mode = "guest";
-    guest = { net: null, status: "connecting", lobby: null, gid: -1, hostOn: true };
+    guest = { net: null, status: "connecting", lobby: null, gid: -1, endGid: -1, hostOn: true };
     try { sessionStorage.setItem(JOIN_STORE, JOIN_CODE); } catch (e) { /* 覚えられなくても続ける */ }
     const mine = guest;
     const hello = () => guest.net.send({ t: "hello", name: cleanName(settings.name, "ゲスト") });
     // 右上の札: 自分がつなぎ直している間と、部屋主の接続が切れている間（仕様書 5章）
-    const badge = () => setBadge(guest.status !== "open" ? BADGE_RETRY : guest.hostOn ? "" : "部屋主を待っています");
+    // 部屋の画面（drawHome）にも同じ文を出すので、札を変えるたびに描き直す
+    const badge = () => { setBadge(guest.status !== "open" ? BADGE_RETRY : guest.hostOn ? "" : HOST_AWAY); drawHome(); };
     guest.net = Net.open({
-      url: relayUrl(), room: JOIN_CODE, role: "guest", id: guestId(),
+      url: relayUrl(), room: JOIN_CODE, role: "guest", id: guestId(), key: guestKey(),
       onStatus(st, code) {
         if (guest !== mine) return;
         if (st === "error") return leaveRoom(STATUS_TEXT[code] || STATUS_TEXT.bad);
@@ -1655,6 +1719,11 @@
           if (!d.inGame && port && !(v && v.phase === "gameEnd")) goHome();
           drawHome();
         } else if (d.t === "state" && d.p && d.p.view) {
+          if (d.p.view.phase === "gameEnd") {
+            guest.net.send({ t: "got", gid: d.gid }); // 最後の画面が届いた（部屋主は返事が来るまで送り直す。仕様書 5章）
+            if (guest.endGid === d.gid) return; // 同じ対局の最後の画面を、もう受け取っている（送り直しの重なり）。部屋に戻った人を引き戻さない
+            guest.endGid = d.gid;
+          }
           if (d.gid !== guest.gid || !port) { guest.gid = d.gid; openGame(msg => guest && guest.net.send(msg)); }
           receive(d.p);
         } else if (d.t === "end") goHome();
@@ -1711,7 +1780,9 @@
         h = `${note}<div class="join">${nameInput("guestName")}<button type="button" class="bigbtn" data-guest="join">参加する</button></div>`;
       } else {
         const l = guest.lobby;
-        const st = guest.status !== "open" || !l ? STATUS_TEXT[guest.status] || STATUS_TEXT.connecting
+        // 部屋主の接続が切れている間は、ほかの状態より先に出す（仕様書 5章。対局の画面の右上の札と同じ文）
+        const st = guest.status !== "open" ? STATUS_TEXT[guest.status] || STATUS_TEXT.connecting
+          : !guest.hostOn ? HOST_AWAY : !l ? STATUS_TEXT.connecting
           : !l.you ? "満席です" : l.playing && !l.inGame ? "対局中です" : "部屋主が始めるのを待っています";
         h = `<div class="room">
           ${l ? `<div class="room-seats">${l.names.map((n, s) => chip("", n, s === l.you ? "me" : n === null ? "cpu" : "", "disabled")).join("")}</div>` : ""}

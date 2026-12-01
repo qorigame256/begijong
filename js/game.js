@@ -35,11 +35,11 @@
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   }
-  /** 13枚（副露 nm 組）の手の待ち牌の種類。 */
-  function waitsOf(c, nm) {
+  /** 13枚（副露 nm 組）の手の待ち牌の種類。all: 手に4枚以上ある牌も数える（牌操作の写しで5枚目が出る局のロン・フリテン用）。 */
+  function waitsOf(c, nm, all) {
     const out = [];
     for (let k = 0; k < 34; k++) {
-      if (c[k] >= 4) continue;
+      if (c[k] >= 4 && !all) continue;
       c[k]++;
       if (MJ.shanten(c, nm) === -1) out.push(k);
       c[k]--;
@@ -112,6 +112,7 @@
         noCalls: true, kanCount: 0, kanSeats: new Set(), pendingKanDora: 0, suukan: false,
         turn: this.oya, drawn: null, rinshan: false, afterCall: false, kuikae: [],
         riichiPending: -1, riichiDouble: false, pao: [{}, {}, {}, {}], last: null,
+        robbed: null, // 槍槓で奪われた牌（槓からも手からも外れて、和了った人のもの。ロンの牌が河に残るのと同じく、ここに残す）
       };
       this.rig.deal(this);
       for (const h of this.r.hands) h.sort(byTile);
@@ -202,15 +203,15 @@
       return before.join() === waitsOf(cAfter, nm + 1).join();
     }
 
-    /** 席 seat の待ち牌の種類（手番でないとき＝手が 13 − 3×副露 枚のとき）。 */
-    waits(seat) {
+    /** 席 seat の待ち牌の種類（手番でないとき＝手が 13 − 3×副露 枚のとき）。all は waitsOf と同じ。 */
+    waits(seat, all) {
       const r = this.r;
-      return waitsOf(countsOf(r.hands[seat]), r.melds[seat].length);
+      return waitsOf(countsOf(r.hands[seat]), r.melds[seat].length, all);
     }
     isFuriten(seat) {
       const r = this.r;
       if (r.furitenTemp[seat] || r.furitenRiichi[seat]) return true;
-      const w = this.waits(seat);
+      const w = this.waits(seat, true);
       return r.river[seat].some(e => w.includes(kindOf(e.id)));
     }
 
@@ -236,11 +237,20 @@
         tenhou: !!tsumo && first && seat === this.oya,
         chiihou: !!tsumo && first && seat !== this.oya,
       };
-      return MJ.scoreHand({ c: countsOf(ids), aka, melds, win: kindOf(winId) }, ctx);
+      const c = countsOf(ids);
+      if (!ctx.tenhou) return MJ.scoreHand({ c, aka, melds, win: kindOf(winId) }, ctx);
+      // 天和は14枚のどれを和了牌に取ってもよい。いちばん高くなる牌で数える（雀魂の段位戦。例: 純正九蓮宝燈）
+      let best = null;
+      for (let k = 0; k < 34; k++) {
+        if (!c[k]) continue;
+        const res = MJ.scoreHand({ c, aka, melds, win: k }, ctx);
+        if (res && (!best || res.points > best.points || (res.points === best.points && res.yakuman > best.yakuman))) best = res;
+      }
+      return best;
     }
     _canRon(seat, id, { chankan, kokushiOnly }) {
       const r = this.r, k = kindOf(id);
-      if (!this.waits(seat).includes(k)) return false;
+      if (!this.waits(seat, true).includes(k)) return false;
       if (this.isFuriten(seat)) return false;
       if (kokushiOnly) {
         const c = countsOf(r.hands[seat]); c[k]++;
@@ -348,11 +358,15 @@
       return out;
     }
     /** その牌で和了れたのに和了らなかった人をフリテンにする（役が無い・フリテン中で選べなかった人も含む）。 */
-    _markMissed(from, k) {
+    _markMissed(from, k, kokushiOnly) {
       const r = this.r;
       for (let s = 0; s < 4; s++) {
         if (s === from) continue;
-        if (this.waits(s).includes(k)) {
+        if (kokushiOnly) { // 暗槓は国士無双でしかロンできないので、国士無双の待ちの人だけ
+          const c = countsOf(r.hands[s]); c[k]++;
+          if (r.melds[s].length || MJ.kokushiShanten(c) !== -1) continue;
+        }
+        if (this.waits(s, true).includes(k)) {
           if (r.riichi[s]) r.furitenRiichi[s] = true; else r.furitenTemp[s] = true;
         }
       }
@@ -384,6 +398,7 @@
       this.pending = {};
       const rons = order.filter(s => resp[s].type === "ron");
       if (rons.length) {
+        if (last.type === "kan") this._undoRobbedKan(from, last);
         return this._win(rons, { tsumo: false, tile: last.id, from, chankan: last.type === "kan" });
       }
       if (last.type === "kan") return this._afterKanDeclared();
@@ -460,9 +475,23 @@
         this.pending = pend; this.responses = {}; this.phase = "call";
       } else this._afterKanDeclared();
     }
+    /** 槍槓で奪われた槓を戻す（加槓はポンに、暗槓は残りの牌を手に）。奪われた牌は和了った人のもの。 */
+    _undoRobbedKan(seat, last) {
+      const r = this.r, melds = r.melds[seat];
+      const i = melds.findIndex(m => m.tiles.includes(last.id));
+      if (i < 0) return;
+      const m = melds[i];
+      r.robbed = last.id;
+      if (last.ankan) {
+        melds.splice(i, 1);
+        r.hands[seat] = r.hands[seat].concat(m.tiles.filter(t => t !== last.id)).sort(byTile);
+      } else {
+        m.type = "pon"; m.tiles = m.tiles.filter(t => t !== last.id); delete m.added;
+      }
+    }
     _afterKanDeclared() {
       const r = this.r, { seat, id, ankan } = r.last;
-      if (!ankan) this._markMissed(seat, kindOf(id));
+      this._markMissed(seat, kindOf(id), ankan);
       r.ippatsu = [false, false, false, false];
       r.kanCount++; r.kanSeats.add(seat);
       if (ankan) this._flipDora(); else r.pendingKanDora++;
@@ -632,7 +661,7 @@
       // 待ちとフリテン: 自分の番でツモった直後は、ツモ牌を除いた13枚で見る（鳴いた直後は出さない）
       const handTurn = r.hands[seat].length % 3 === 2;
       const base = !handTurn ? r.hands[seat] : r.turn === seat && r.drawn !== null ? r.hands[seat].filter(t => t !== r.drawn) : null;
-      const waits = base ? waitsOf(countsOf(base), r.melds[seat].length) : [];
+      const waits = base ? waitsOf(countsOf(base), r.melds[seat].length, true) : []; // isFuriten・assist.js と同じ数え方
       const furiten = !!base && (r.furitenTemp[seat] || r.furitenRiichi[seat] || r.river[seat].some(e => waits.includes(kindOf(e.id))));
       Object.assign(v, {
         liveLeft: r.liveLeft, doraInd: r.doraInd.slice(), turn: r.turn,

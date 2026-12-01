@@ -1,6 +1,6 @@
 /*
  * calc.js — 麻雀の計算: 牌の番号・シャンテン数・和了の形・役・符・点数（雀魂の段位戦ルール）。
- * 出どころ: ../麻雀分析/tools/mj_engine.js（このプロジェクトの隣のフォルダ）の先頭〜pointsText を写したもの（2026-11-17）。
+ * 出どころ: ../麻雀分析/tools/mj_engine.js（このプロジェクトの隣のフォルダ）の先頭〜pointsText を写したもの（2026-11-17。2026-12-01 の向こうの直し 4757b01 のうちこの範囲の2件——shapeReadings の枚数の確かめ・同じ点数なら役満を先に取る——も入れてある）。
  * 写したあとに足したもの: scoreHand の ctx.tenhou / ctx.chiihou（天和・地和）。
  * 牌の番号（kind）: 萬子 0〜8・筒子 9〜17・索子 18〜26・字牌 27〜33（東南西北白發中）。
  * ブラウザでは window.MJ、node では require で使う。
@@ -321,6 +321,8 @@
    */
   function shapeReadings(c, melds, win, tsumo, bakaze, jikaze) {
     const out = [];
+    // 手の中の枚数が和了形の枚数（14 − 3 × 副露の数。カンも3枚と数える）でなければ和了形ではない（七対子・国士無双・九蓮宝燈は枚数を見ないため）
+    if (c.reduce((s, n) => s + n, 0) !== 14 - 3 * melds.length) return out;
     const menzen = melds.every(m => m.type === "ankan");
     const allC = c.slice();
     for (const m of melds) {
@@ -528,7 +530,9 @@
       res.base = basePoints(res.han, res.fu, res.yakuman);
       res.pay = payment(res.base, ctx.oya, ctx.tsumo);
       res.points = res.pay.total;
-      if (!best || res.points > best.points || (res.points === best.points && res.han > best.han)) best = res;
+      // 同じ点数なら役満（九蓮宝燈など）を数え役満より先に取る。そのあと翻の多い読み方
+      if (!best || res.points > best.points ||
+        (res.points === best.points && (res.yakuman > best.yakuman || (res.yakuman === best.yakuman && res.han > best.han)))) best = res;
     }
     return best;
   }

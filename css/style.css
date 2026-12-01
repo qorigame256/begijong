@@ -674,6 +674,11 @@ button { font-family: inherit; color: inherit; }
   /* 補助ボタン: 画面そのものは縦長なので、縦長・正方形に近い画面向けの指定（max-aspect-ratio）が効いてしまう。横長の置き方に戻す */
   body.in-game #aux { top: auto; left: auto; right: calc(var(--vw) * 50 + var(--u) * 50 + 10px); bottom: calc(var(--vh) * 50 - var(--u) * 50 + var(--u) * 2.2); flex-direction: column; align-items: flex-end; }
 }
+/* 卓の左の空きが補助ボタンの幅より狭い横長の画面（640x480 など）では、字を小さくして左に収める（本人決定 2026-12-01。ui.js の fitAux が aux-tight を付ける）。
+   上の body.in-game #aux より後ろに置く（同じ強さの指定なので、後ろが勝つ） */
+body.aux-tight #aux { right: calc(var(--vw) * 50 + var(--u) * 50 + 4px); gap: 6px; }
+body.aux-tight #aux button, body.aux-tight #aux #markListBtn { font-size: 10.5px; padding: 4px 7px; white-space: nowrap; }
+body.aux-tight #aux .mark-row { gap: 4px; }
 
 /* ---------- 振り返り（仕様書 6.11章） ---------- */
 .home-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }

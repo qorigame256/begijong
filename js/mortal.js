@@ -191,7 +191,11 @@
     const me = toM(view, log.seat);
     const list = log.list.slice(); // 聞いている間に記録が進んでも、聞いた時点の写しで続ける
     const r = await cl.react(me, list);
-    if (o.kind !== "turn") return callAction(r, o, extra);
+    if (o.kind !== "turn") {
+      const a = callAction(r, o, extra);
+      if (!a) api.lastMiss = { why: "答えなし", r, o: { ron: o.ron, pon: o.pon, chi: o.chi, kan: o.kan } };
+      return a;
+    }
     const out = r ? await turnAction(r, o, view, cl, me, list) : null;
     if (!out) {
       api.lastMiss = {
@@ -219,9 +223,13 @@
       default: return null; // 九種九牌（ryukyoku）は宣言しない（仕様書 4.5章）。今の CPU に任せる
     }
   }
-  /** 鳴きの問いへの答え。Mortal の答えが選択肢に無ければ見送る。 */
+  /**
+   * 鳴きの問いへの答え。Mortal の答えが選択肢に無ければ見送る。
+   * 箱の答えが null（Mortal が行動できないと見た）なら、槍槓はロン、ほかは null（呼び手が「強い」で打つ。仕様書 6.10章「箱が答えない」）。
+   */
   function callAction(r, o, extra) {
     const noRon = extra && extra.noRonFrom && extra.noRonFrom.includes(o.from);
+    if (!r && !o.chankan) return null;
     if (!r || r.type === "none") return o.ron && o.chankan && !noRon ? { type: "ron" } : { type: "pass" };
     switch (r.type) {
       case "hora": return o.ron && !noRon ? { type: "ron" } : { type: "pass" };
