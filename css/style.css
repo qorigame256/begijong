@@ -767,8 +767,12 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 .rv-river, .rv-melds { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px 1px; min-height: calc(var(--u) * 3.3); }
 .rv-melds { gap: 2px 8px; }
 .rv-river .tile.tg .face { filter: brightness(.86); }
-.rv-hand { display: flex; align-items: flex-end; justify-content: center; padding: 10px 0 16px; }
+.rv-hand { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; padding: 10px 0 16px; }
 .rv-hand .tile { --w: 4.3; }
+.rv-hand .tile[data-rv-row] { cursor: pointer; }
+/* 「牌姿をコピー」: 手牌の下の行に、手牌の中心をずらさずに置く */
+.rv-copy { flex-basis: 100%; display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 8px; }
+.rv-copy code { font-size: 13px; color: #e9dfc4; user-select: all; }
 .rv-hand .tile.drawn { margin-left: calc(var(--u) * 1.4); }
 /* 実際に切った牌: 金の枠で囲んで少し持ち上げる */
 .rv-hand .tile.cut { transform: translateY(calc(var(--u) * -1)); }

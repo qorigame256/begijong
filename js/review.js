@@ -20,6 +20,7 @@
  *   Review.memoText(何でも) → メモに残す形の文字列（MEMO_MAX 文字まで）
  *   Review.rows(scene) → 表の行 [{key, id, k, red, shanten, total, uke, keep, cut, ai}]（切ったあとのシャンテン数の小さい順 → 受け入れの多い順）
  *     ai = Mortal の順位 1〜3（無ければ 0）。期待値は ui.js が Worker で計算して key（Assist.evKey）で突き合わせる。
+ *   Review.mpsz(view) → 手牌（とツモ牌）の mpsz 形式の文字列（「牌姿をコピー」に使う）
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./assist.js"));
@@ -153,5 +154,19 @@
     });
   }
 
-  return { normalize, scene, put, drop, rows, callRows, memoText, GAMES_MAX, SCENES_MAX, MEMO_MAX };
+  /**
+   * 場面の手牌を mpsz 形式の文字列にする（萬子 m・筒子 p・索子 s・字牌 z（1z〜7z = 東南西北白發中）、赤5は 0）。
+   * 色ごとに数の順に並べ、ツモ牌は末尾に別に付ける。副露・ドラは入れない（`../麻雀分析/` の問題集の「牌姿をコピー」と同じ形。本人決定 2026-12-02）。
+   */
+  function mpsz(view) {
+    const one = ids => {
+      const g = [[], [], [], []];
+      for (const id of ids) { const k = kindOf(id); g[Math.floor(k / 9)].push(isRed(id) ? 0 : k % 9 + 1); }
+      return g.map((a, i) => (a.length ? a.sort((x, y) => (x || 5) - (y || 5) || x - y).join("") + "mpsz"[i] : "")).join("");
+    };
+    const drawn = isId(view.drawn) ? view.drawn : null;
+    return one(view.hand) + (drawn !== null ? one([drawn]) : "");
+  }
+
+  return { normalize, scene, put, drop, rows, callRows, memoText, mpsz, GAMES_MAX, SCENES_MAX, MEMO_MAX };
 });

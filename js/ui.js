@@ -638,18 +638,19 @@
   }
   /**
    * いま触れている「切る牌」の計算結果。触れていない・切れない牌なら null。
-   * 切る牌のヒントが切なら、手の状態が入で立直の牌を選んでいる間だけ（立直で切る牌ごとの待ち。仕様書 6章 A2）。
+   * 切る牌のヒントが切なら、手の状態が入のときに、切ると聴牌になる牌（立直の牌を選んでいる間は立直で切れる牌）だけ（仕様書 6章 A2）。
    */
   function focusDiscard() {
     const a = myAssist();
-    if (!(a.cut || (a.hand && uiMode === "riichi")) || !asst || !asst.discards || !canInput()) return null;
+    if (!(a.cut || a.hand) || !asst || !asst.discards || !canInput()) return null;
     const o = v.options;
     if (o.kind !== "turn" || uiMode === "choose") return null;
     const id = hoverId !== null ? hoverId : selected;
     if (id === null || !(uiMode === "riichi" ? o.riichi : o.discards).includes(id)) return null;
     const d = asst.discards.get(id);
     if (!d) return null;
-    if (uiMode !== "riichi") return { d, tenpai: d.tenpai };
+    // 切る牌のヒントが切のふだんの番は、切ると聴牌になる牌だけ（ほかの牌はいつもの帯のまま。本人決定 2026-12-02）
+    if (uiMode !== "riichi") return !a.cut && !d.tenpai ? null : { d, tenpai: d.tenpai };
     if (!riichiMemo.has(id)) riichiMemo.set(id, Assist.tenpaiAfter(v, id, true)); // 立直の役と点数を入れて出す
     return { d, tenpai: riichiMemo.get(id) };
   }
@@ -1303,8 +1304,10 @@
     const memo = `<textarea class="rv-memo" data-rv-memo rows="2" maxlength="${Review.MEMO_MAX}" placeholder="メモ">${esc(sc.memo || "")}</textarea>`;
     if (isCall) return callSceneHtml(sc, opp + seatLine(me, SEAT_LABEL[0]), memo, dc);
     const cutCls = id => (id === sc.cut ? " cut" : "");
-    const hand = sv.hand.map(id => tile(id, cutCls(id) + dc(id))).join("") +
-      (sv.drawn !== null && sv.drawn !== undefined ? tile(sv.drawn, "drawn" + cutCls(sv.drawn) + dc(sv.drawn)) : "");
+    // 手牌の牌に触れると、表のその牌の行を選ぶ（下の「切ると、待ち」の行が変わる。本人決定 2026-12-02）
+    const rowAttr = id => `data-rv-row="${Assist.evKey(kindOf(id), isRed(id))}"`;
+    const hand = sv.hand.map(id => tile(id, cutCls(id) + dc(id), rowAttr(id))).join("") +
+      (sv.drawn !== null && sv.drawn !== undefined ? tile(sv.drawn, "drawn" + cutCls(sv.drawn) + dc(sv.drawn), rowAttr(sv.drawn)) : "");
 
     const rows = Review.rows(sc);
     startRvEv(sc, rows);
@@ -1337,9 +1340,25 @@
     return `<div class="rv-info">${roundName(sv)}${sv.honba ? ` ${sv.honba}本場` : ""}<span>この局の${sv.rivers[me].length + 1}打目</span><span>残り ${sv.liveLeft}</span>
         <span class="rv-dora">ドラ表示 ${sv.doraInd.map(t => tile(t)).join("")}</span></div>
       <div class="rv-board">${opp}${seatLine(me, SEAT_LABEL[0])}</div>
-      <div class="rv-hand">${hand}</div>
+      <div class="rv-hand">${hand}${copyHtml(sv)}</div>
       ${memo}
       ${table}${ukeLine}${aiNote}`;
+  }
+  /** 「牌姿をコピー」のボタン（手牌を mpsz 形式でクリップボードへ。仕様書 6.11章）。押したあとの文言は rv.copied に覚える（描き直しで消えないように）。 */
+  function copyHtml(sv) {
+    const t = Review.mpsz(sv), done = rv.copied && rv.copied.text === t ? rv.copied : null;
+    return `<span class="rv-copy"><button type="button" class="pill" data-rv-copy="${esc(t)}">${done ? (done.ok ? "コピーしました" : "コピーできませんでした") : "牌姿をコピー"}</button>` +
+      `${done ? `<code>${esc(t)}</code>` : ""}</span>`;
+  }
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (e) {
+      // クリップボードの API が使えないとき（http の参加者の画面など）
+      const ta = document.createElement("textarea");
+      ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand("copy"); } catch (e2) { /* 下で失敗と出す */ }
+      ta.remove(); return ok;
+    }
   }
   const CALL_NAME = { pass: "鳴かない", ron: "ロン", pon: "ポン", chi: "チー", minkan: "カン" };
   /** 鳴きの場面（仕様書 6.11章「鳴きの判断の振り返り」）: 盤面・聞かれた牌・答え方ごとの表。期待値は出さない。 */
@@ -1371,7 +1390,7 @@
     return `<div class="rv-info">${roundName(sv)}${sv.honba ? ` ${sv.honba}本場` : ""}<span>鳴きの判断</span><span>残り ${sv.liveLeft}</span>
         <span class="rv-dora">ドラ表示 ${sv.doraInd.map(t => tile(t)).join("")}</span></div>
       <div class="rv-board">${board}</div>
-      <div class="rv-hand">${hand}<span class="rv-asked"><span class="lab">${SEAT_LABEL[from]}の</span>${tile(o.tile, "asked" + dc(o.tile))}</span></div>
+      <div class="rv-hand">${hand}<span class="rv-asked"><span class="lab">${SEAT_LABEL[from]}の</span>${tile(o.tile, "asked" + dc(o.tile))}</span>${copyHtml(sv)}</div>
       ${memo}
       ${table}`;
   }
@@ -1441,6 +1460,19 @@
     if (step) { stopRvEv(); rv.idx += +step.dataset.rvStep; rv.sel = null; return drawReview(); }
     const row = e.target.closest("[data-rv-row]");
     if (row) { rv.sel = +row.dataset.rvRow; return drawReview(); }
+    const cp = e.target.closest("[data-rv-copy]");
+    if (cp) {
+      const t = cp.dataset.rvCopy;
+      copyText(t).then(ok => { rv.copied = { text: t, ok }; drawReview(); });
+    }
+  });
+  // マウスが表の行・手牌の牌に乗ったら、その切る牌を選ぶ（押さなくても下の「切ると、待ち」が変わる。本人決定 2026-12-02）
+  $("#reviewBody").addEventListener("pointerover", e => {
+    if (e.pointerType !== "mouse") return; // 指で触る画面は押したときだけ（触れた瞬間に描き直すと押した行がずれる）
+    const row = e.target.closest("[data-rv-row]");
+    if (!row || +row.dataset.rvRow === rv.sel) return;
+    rv.sel = +row.dataset.rvRow;
+    drawReview();
   });
   $("#reviewClose").addEventListener("click", () => closeReview());
 
