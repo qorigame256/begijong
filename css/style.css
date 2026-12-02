@@ -606,14 +606,14 @@ button { font-family: inherit; color: inherit; }
 .rig .palette .grp { display: flex; gap: 2px; }
 /* 牌を選ぶ板の「まとめて入れる」ボタン */
 .rig .palette .bulk { flex: 0 0 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 4px; }
-/* 運は6段階。席の枠が狭いときは3つずつ2段にする */
+/* 運は8段階。席の枠が狭いときは4つずつ2段にする */
 .rig-seat { container-type: inline-size; }
-.rig .seg.luck { display: grid; grid-template-columns: repeat(6, auto); }
+.rig .seg.luck { display: grid; grid-template-columns: repeat(8, auto); }
 .rig .seg.luck button { padding: 6px 7px; white-space: nowrap; }
-@container (max-width: 420px) {
-  .rig .seg.luck { grid-template-columns: repeat(3, 1fr); flex: 1; }
-  .rig .seg.luck button:nth-child(4) { border-left: none; }
-  .rig .seg.luck button:nth-child(n + 4) { border-top: 1px solid rgba(216, 181, 106, .25); }
+@container (max-width: 560px) {
+  .rig .seg.luck { grid-template-columns: repeat(4, 1fr); flex: 1; }
+  .rig .seg.luck button:nth-child(5) { border-left: none; }
+  .rig .seg.luck button:nth-child(n + 5) { border-top: 1px solid rgba(216, 181, 106, .25); }
 }
 .rig .tiles-row select { flex: none; font-size: 13px; padding: 4px 6px; }
 /* 和了率の目安の小窓 */

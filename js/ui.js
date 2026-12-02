@@ -117,7 +117,7 @@
 
   // ---------- 牌操作の設定パネル ----------
   const SEAT_LABEL = ["あなた", "下家", "対面", "上家"];
-  const LUCK_LABEL = { "-2": "悪い", "-1": "少し悪い", "0": "ふつう", "1": "少し良い", "2": "良い", "3": "とても良い" };
+  const LUCK_LABEL = { "-3": "最悪", "-2": "悪い", "-1": "少し悪い", "0": "ふつう", "1": "少し良い", "2": "良い", "3": "とても良い", "4": "最高" };
   const SHANTEN_LABEL = { "0": "テンパイ", "1": "1シャンテン", "2": "2シャンテン", "3": "3シャンテン", "4": "4シャンテン", "5": "5シャンテン" };
   const THEME_LABEL = { none: "なし", tanyao: "タンヤオ", honitsu: "ホンイツ", chinitsu: "チンイツ", toitoi: "トイトイ", yakuhai: "役牌" };
   const SUIT_LABEL = { auto: "色おまかせ", m: "萬子", p: "筒子", s: "索子" };
@@ -186,7 +186,7 @@
           <button type="button" class="pill" data-reset>初期値に戻す</button>
           ${rates ? `<div class="rates">
             <div class="rates-head"><span>運ごとの和了率</span><button type="button" class="clr" data-rates="close">閉じる</button></div>
-            <table>${Rig.LUCKS.map(l => `<tr><th>${LUCK_LABEL[l]}</th><td><i style="width:${Rig.LUCK_RATE[l] * 2}%"></i></td><td>${Rig.LUCK_RATE[l]}%</td></tr>`).join("")}</table>
+            <table>${Rig.LUCKS.map(l => `<tr><th>${LUCK_LABEL[l]}</th><td><i style="width:${Rig.LUCK_RATE[l] / Math.max(...Object.values(Rig.LUCK_RATE)) * 100}%"></i></td><td>${Rig.LUCK_RATE[l]}%</td></tr>`).join("")}</table>
             <div class="rates-note">1局あたり・CPU が打った場合の目安</div>
           </div>` : ""}
         </div>
@@ -287,8 +287,15 @@
   const board = $("#board"), bubbles = $("#bubbles");
   const posOf = seat => (seat - ME + 4) % 4;
   const canInput = () => !!(v && v.options && sentAsk !== pkt.ask);
-  /** 問いを画面に出すか。補助ボタンの「鳴かない」ですぐ見送る問いは出さない（autoAct が次の一瞬で答えるので、出すとボタンが一瞬だけ見えてちらつく） */
-  const asking = () => { if (!canInput()) return false; const c = autoChoice(); return !(c && c.wait === 0); };
+  /**
+   * 問いを画面に出すか。補助ボタンが決まった答えを返す問いは出さない（autoAct が少しあとで答えるので、出すとボタンが一瞬だけ見えてちらつく）:
+   * 「鳴かない」ですぐ見送る問いと、「自動和了」で和了る問い（ロン・ツモ）。
+   */
+  const asking = () => {
+    if (!canInput()) return false;
+    const c = autoChoice();
+    return !(c && (c.wait === 0 || c.action.type === "ron" || c.action.type === "tsumo"));
+  };
 
   function bubble(seat, text, cls) {
     const el = document.createElement("div");

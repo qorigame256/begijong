@@ -268,7 +268,24 @@
       if (this.phase !== "call") throw new Error("いまは行動を受け付けていません");
       this._checkCallAction(o, action);
       this.responses[seat] = action;
-      if (Object.keys(this.responses).length === Object.keys(this.pending).length) this._resolveCalls();
+      if (this.callDecided()) this._resolveCalls();
+    }
+    /**
+     * 鳴きの問いの結果が、答えた席の分（と extra: {席: 行動}）だけで決まるか。まだ答えていない席は、何を選んでも結果が変わらなければ見送りとして扱う
+     * （例: 上家のチーを待たずに、対面のポンを通す）。ロンできる席の答えはいつも待つ（ダブロンになりうる）。
+     */
+    callDecided(extra) {
+      if (this.phase !== "call") return false;
+      const resp = Object.assign({}, this.responses, extra), from = this.r.last.seat;
+      const order = [1, 2, 3].map(d => (from + d) % 4).filter(s => s in this.pending);
+      const open = order.filter(s => !(s in resp));
+      if (!open.length) return true;
+      if (open.some(s => this.pending[s].ron)) return false;
+      if (order.some(s => s in resp && resp[s].type === "ron")) return true;
+      const big = order.findIndex(s => s in resp && (resp[s].type === "pon" || resp[s].type === "kan"));
+      if (big < 0) return false;
+      // 打った人に近い席が先に取る（牌操作の写しで、2人がポンできることがある）。それより前でポン・カンできる席の答えは待つ
+      return !order.slice(0, big).some(s => !(s in resp) && (this.pending[s].pon.length || this.pending[s].kan));
     }
     _actTurn(seat, o, a) {
       const r = this.r;
@@ -393,8 +410,8 @@
     }
     _resolveCalls() {
       const r = this.r, last = r.last, from = last.seat;
-      const order = [1, 2, 3].map(d => (from + d) % 4).filter(s => s in this.pending);
       const resp = this.responses;
+      const order = [1, 2, 3].map(d => (from + d) % 4).filter(s => s in resp); // 答えなかった席は見送り（callDecided）
       this.pending = {};
       const rons = order.filter(s => resp[s].type === "ron");
       if (rons.length) {

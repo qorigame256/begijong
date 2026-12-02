@@ -91,6 +91,8 @@
       this.dirty = false; // 前に配ったあとで状態が変わった
       this.pause = false; // 打牌の直後
       this.thought = null; // 待ち時間を済ませた問い
+      this.cpuCall = null; // 鳴きの問いへの CPU の答え {pend: g.pending, acts: {席: 行動}}（配る前に決める。_planCpuCalls）
+      this.hold = null; // CPU の答えだけで結果が決まる鳴きの問い（g.pending）。人の席へは問いを出さない
       this.waker = null;
     }
 
@@ -133,6 +135,19 @@
       }
       return Cpu.decide(g.view(s), o, extra);
     }
+    _held() { return this.hold !== null && this.hold === this.g.pending; }
+    /**
+     * 鳴きの問いへの CPU の答えを、人の席へ配る前に決めておく（Mortal のときは聞くのに時間がかかるので、ここでは決めない）。
+     * CPU の答えだけで結果が決まる（例: CPU のポンと、人のチー）なら、人の席へは問いを出さない（出すと、答える前に消える問いが一瞬見える）。
+     */
+    _planCpuCalls() {
+      const g = this.g;
+      if (g.phase !== "call" || this.mortal || (this.cpuCall && this.cpuCall.pend === g.pending)) return;
+      const extra = this._cpuExtra(), acts = {}, seats = this._pendingSeats();
+      for (const s of seats) if (!this._isHuman(s)) acts[s] = Cpu.decide(g.view(s), g.pending[s], extra);
+      this.cpuCall = { pend: g.pending, acts };
+      this.hold = seats.some(s => this._isHuman(s)) && g.callDecided(acts) ? g.pending : null;
+    }
     _pendingSeats() {
       const g = this.g;
       return Object.keys(g.pending).map(Number).filter(s => !(s in g.responses));
@@ -150,7 +165,7 @@
       const g = this.g, view = g.view(seat), o = view.options;
       if (o) {
         if (o !== this.askObj[seat]) { this.askObj[seat] = o; this.ask[seat]++; }
-        if (this._auto(seat, o)) view.options = null;
+        if (this._auto(seat, o) || this._held()) view.options = null;
       }
       const events = g.events.slice(this.evSent[seat]);
       this.evSent[seat] = g.events.length;
@@ -191,7 +206,7 @@
       }
       if (msg.t !== "act") return;
       const o = g.pending[seat];
-      if (!o || seat in g.responses || o !== this.askObj[seat] || msg.ask !== this.ask[seat] || this._auto(seat, o)) return; // 古い問いへの答え
+      if (!o || seat in g.responses || o !== this.askObj[seat] || msg.ask !== this.ask[seat] || this._auto(seat, o) || this._held()) return; // 古い問いへの答え
       const action = cleanAction(o, msg.action);
       try {
         if (!action) throw new Error("行動の形が合いません");
@@ -279,6 +294,7 @@
       await this._sleep(T.announce);
       // 待ったあとは必ず最初から状態を見直す（待つ間に、人の行動・切断・復帰で状態が変わる）
       while (my === this.token) {
+        this._planCpuCalls();
         this._push();
         if (g.phase === "gameEnd") {
           this.alive = false;
@@ -295,7 +311,7 @@
         const seats = this._pendingSeats();
         if (this.pause) {
           this.pause = false;
-          if (!(g.phase === "call" && seats.some(s => this._isHuman(s)))) { await this._sleep(T.afterDiscard); continue; }
+          if (!(g.phase === "call" && !this._held() && seats.some(s => this._isHuman(s)))) { await this._sleep(T.afterDiscard); continue; }
         }
         if (g.phase === "call") {
           const pend = g.pending, extra = this._cpuExtra();
@@ -310,14 +326,16 @@
             for (const s of cpus) {
               if (acts[s] && acts[s].type === "ron" && pend[s] && now.noRonFrom.includes(pend[s].from)) acts[s] = Cpu.decide(g.view(s), pend[s], now);
             }
+            // 1人の答えで結果が決まると、残りの席の問いは消える（g.callDecided）ので、問いが同じかを1人ずつ見る
             for (const s of cpus) if (g.pending === pend && pend[s] && !(s in g.responses) && !this._isHuman(s)) g.act(s, acts[s]);
             this.dirty = true;
             if (g.pending === pend && this._pendingSeats().some(s => this._isHuman(s))) await this._wait();
             else await this._sleep(T.afterCall);
             continue;
           }
-          for (const s of cpus) g.act(s, Cpu.decide(g.view(s), pend[s], extra));
-          if (cpus.length === seats.length) { this.dirty = true; await this._sleep(T.afterCall); }
+          const plan = this.cpuCall && this.cpuCall.pend === pend ? this.cpuCall.acts : {}; // 配る前に決めた答え（_planCpuCalls）
+          for (const s of cpus) if (g.pending === pend && !(s in g.responses)) g.act(s, plan[s] || Cpu.decide(g.view(s), pend[s], extra));
+          if (g.pending !== pend || cpus.length === seats.length) { this.dirty = true; await this._sleep(T.afterCall); }
           else await this._wait();
           continue;
         }
