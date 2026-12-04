@@ -48,6 +48,8 @@
     for (const [k] of ASSIST_GROUPS) out[k] = !(o && typeof o === "object" && o[k] === false);
     return out;
   }
+  // 和了牌の演出（本人決定 2026-12-04。4案の比較画像から「全部入れて選べる形」。既定は金の光）。各自の端末の設定で、部屋主から送らない
+  const WIN_FX = ["gold", "sakura", "flame", "thunder"];
   function loadSettings() {
     try {
       const o = JSON.parse(localStorage.getItem(STORE));
@@ -57,11 +59,11 @@
         return {
           length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
           cpu: Cpu.LEVELS.includes(o.cpu) || o.cpu === "mortal" ? o.cpu : "normal", openHands: o.openHands === true,
-          sound: Sound.LEVELS.includes(o.sound) ? o.sound : "all", mortal: o.mortal === true,
+          sound: Sound.LEVELS.includes(o.sound) ? o.sound : "all", mortal: o.mortal === true, winFx: WIN_FX.includes(o.winFx) ? o.winFx : "gold",
         };
       }
     } catch (e) { /* 読めなければ既定 */ }
-    return { length: "south", start: Mahjong.START_SCORE, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false };
+    return { length: "south", start: Mahjong.START_SCORE, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold" };
   }
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* 保存できなくても続ける */ }
@@ -372,7 +374,7 @@
   function receive(p) {
     if (!port) return;
     const CALL = { chi: "チー", pon: "ポン", minkan: "カン", ankan: "カン", kakan: "カン" };
-    const prev = v; // 1つ前の packet の view（立直後に進行役が代わりに切った番を、振り返りの一覧に入れるのに使う）
+    const prev = v, prevAsk = pkt ? pkt.ask : null; // 1つ前の packet の view と問いの番号（立直後に進行役が代わりに切った番を、振り返りの一覧に入れるのに使う）
     pkt = p; v = p.view; ME = v.seat;
     // 局が変わった。つなぎ直しで局の始まりのできごとが飛んでも、補助ボタンと「迷った」の一覧を戻す（仕様書 6章⑫・6.11章）
     if (p.round !== seenRound) {
@@ -400,7 +402,7 @@
         // 立直後で選ぶことの無い番は、進行役が問いを出さずにツモ切りする（table.js の _auto）。その番も「自動で切り」として一覧に入れる（仕様書 6.11章）
         if (e.seat === ME && e.tsumogiri && prev && prev.seat === ME && prev.turn === ME && !prev.options && prev.drawn === e.id && prev.riichi[ME]) {
           const o = { kind: "turn", discards: [e.id], riichi: [], tsumo: false, ankan: [], kakan: [], kyushu: false };
-          noteAnswer({ type: "discard", id: e.id }, true, Object.assign({}, prev, { options: o }));
+          noteAnswer({ type: "discard", id: e.id }, true, Object.assign({}, prev, { options: o }), prevAsk);
         }
         if (e.riichi) { bubble(e.seat, "リーチ"); Sound.se("riichi"); }
       } else if (e.t === "roundEnd" && v.result) {
@@ -410,6 +412,7 @@
         Sound.se(v.result.type === "win" ? "win" : "ryukyoku");
       }
     }
+    if (p.rvHands) fillOthers(p.rvHands);
     // BGM: 誰かの立直が通っている間はリーチの BGM（Claude の判断 2026-11-22）。局の結果の間はそのまま、終局で止める
     if (v.phase === "gameEnd") Sound.bgm(null);
     else if (v.phase !== "roundEnd") Sound.bgm(v.riichi.some(x => x) ? "riichi" : "normal");
@@ -494,9 +497,30 @@
     parts.splice(rel === 3 ? 0 : rel === 2 ? 1 : own.length, 0, calledHtml);
     return `<div class="meld ${cls || ""}">${parts.join("")}</div>`;
   }
+  // 和了牌の演出（style.css の .wfx。本人の注文 2026-12-04「雀魂のように」）。牌の後ろの層（光・炎の本体）と前の層（輪・粒・稲妻）に分ける
+  function fxHtml(kind) {
+    const P = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
+    if (kind === "sakura") return `<i class="wfx back sakura"><b class="glow"></b></i><i class="wfx front sakura"><b class="ring"></b>${P(14, i => `<b class="p" style="--a:${Math.round(i * 360 / 14 + (i % 3) * 7)}deg;--r:${(1.2 + (i * 7 % 5) * 0.2).toFixed(2)};--pd:${(i % 3) * 0.05}s"></b>`)}</i>`;
+    if (kind === "flame") return `<i class="wfx back flame"><b class="glow"></b><b class="fl f1"></b><b class="fl f2"></b><b class="fl f3"></b></i><i class="wfx front flame">${P(10, i => `<b class="p" style="--x:calc(var(--tw) * ${((i * 37 % 11) / 10 - 0.5).toFixed(2)});--pd:${(-i * 0.11).toFixed(2)}s"></b>`)}</i>`;
+    if (kind === "thunder") return `<i class="wfx back thunder"><b class="glow"></b></i><i class="wfx front thunder"><b class="flash"></b><b class="bolt"></b><b class="bolt b2"></b>${P(10, i => `<b class="p" style="--a:${i * 36 + 10}deg"></b>`)}</i>`;
+    return `<i class="wfx back gold"><b class="rays"></b><b class="glow"></b></i><i class="wfx front gold"><b class="ring"></b><b class="ring r2"></b>${P(12, i => `<b class="p" style="--a:${i * 30 + (i % 2 ? 9 : 0)}deg;--r:${i % 2 ? 1.25 : 1.9}"></b>`)}</i>`;
+  }
+  // 卓の上の演出は、和了を初めて描いた時刻からの経過を --fxd に入れる（盤面を描き直しても最初に戻らない。dropOf と同じ考え）
+  const fxStart = new Map();
+  function fxStyle(key) {
+    const now = performance.now();
+    if (!fxStart.has(key)) { if (fxStart.size > 8) fxStart.clear(); fxStart.set(key, now); }
+    return `style="--fxd:${-Math.round(now - fxStart.get(key))}ms"`;
+  }
   function seatHtml(seat, pos, dora) {
     let hand;
-    if (pos === 0) {
+    // 和了った人の手は、局の結果の間、卓の上で開けて和了牌に演出をかける（雀魂の形。和了牌は手の右に離して置く）
+    const won = v.phase === "roundEnd" && v.result && v.result.type === "win" ? v.result.wins.find(w => w.seat === seat) : null;
+    if (won) {
+      const fx = settings.winFx, cls = id => (isDora(id, dora) ? "dora" : "");
+      hand = won.hand.map(id => tile(id, cls(id))).join("") +
+        tile(won.tile, `drawn win ${fx} ${cls(won.tile)}`, fxStyle(`${pkt.round}:${seat}`), fxHtml(fx));
+    } else if (pos === 0) {
       const o = canInput() && v.options.kind === "turn" ? v.options : null;
       const can = o ? new Set(uiMode === "riichi" ? o.riichi : uiMode === "choose" ? [] : o.discards) : null;
       const a = myAssist();
@@ -848,8 +872,10 @@
     drawMark();
   }
   /** 自分が切った・鳴きの問いに答えた（submit から。auto: 立直後のツモ切り・補助ボタンが答えた）。その場面を覚え、答える前に押していたら印を付ける。 */
-  function noteAnswer(action, auto, view) {
-    addNote(makeNote(action, auto, view));
+  function noteAnswer(action, auto, view, ask) {
+    const note = makeNote(action, auto, view);
+    if (note) note.ask = ask;
+    addNote(note);
   }
   /** 答えた場面を作る（まだ覚えない。送れたときだけ addNote で覚える）。作れなければ null。 */
   function makeNote(action, auto, view) {
@@ -858,9 +884,24 @@
   function addNote(note) {
     if (!note) return;
     note.scene.n = ++mark.n;
-    mark.last = { scene: note.scene, marked: false, auto: note.auto };
+    mark.last = { scene: note.scene, marked: false, auto: note.auto, ask: note.ask };
     mark.round.push(mark.last);
     if (mark.pending) { mark.pending = false; setMarked(true); }
+  }
+  /**
+   * 局の結果が出てから届いた相手の手（packet の rvHands = {問いの番号: 相手の手}）を、この局の場面に入れる（仕様書 6.11章「相手の手」）。
+   * 印が付いている場面があれば端末に残し直す。
+   */
+  function fillOthers(hands) {
+    let changed = false;
+    for (const l of mark.round) {
+      if (l.scene.others || l.ask === undefined || l.ask === null || !hands[l.ask]) continue;
+      const o = Review.cleanOthers(hands[l.ask], l.scene.view.seat);
+      if (!o) continue;
+      l.scene.others = o;
+      if (l.marked) changed = true;
+    }
+    if (changed && mark.game) { reviews = Review.put(loadReviews(), mark.game); saveReviews(); }
   }
   /** いまの問いに補助ボタンの設定で自動で答えるなら {action, wait}。答えないなら null。 */
   function autoChoice() {
@@ -906,6 +947,7 @@
     // 参加者は net.send がつながっていないと false。1人用・部屋主は送り先が卓なので必ず届く。
     // 送れなかったときは「迷った」の予約（mark.pending）も残り、答え直した場面に付く
     const sent = port({ t: "act", ask, action }) !== false;
+    if (note) note.ask = ask; // 局の結果が出てから届く相手の手（rvHands）と突き合わせる
     if (sent && note) { addNote(note); drawMark(); }
   }
   function choose(list) {
@@ -1000,6 +1042,7 @@
     if (!b) return;
     auto[b.dataset.auto] = !auto[b.dataset.auto];
     drawAux();
+    if (port && v) render(); // 盤面の問い（ツモ・ロン・鳴きのボタン）は asking() で出し分けているので描き直す（自動和了を切にしたらツモのボタンを出す）
     autoAct();
   });
 
@@ -1047,8 +1090,16 @@
     overlay.classList.add("hidden");
     overlay.innerHTML = "";
     overlayResolve = null;
+    stopReveal();
   }
   overlay.addEventListener("click", e => {
+    // 役を1つずつ出している途中に板（ボタンの外）を押すと、残りを一度に出す
+    const card = e.target.closest(".card");
+    if (card && revealTimers.length && !card.classList.contains("skip") && !e.target.closest("button")) {
+      card.classList.add("skip");
+      stopReveal();
+      return;
+    }
     // 役の名前を押すと、読みと一言の説明を出す（同じ役をもう一度押すと消す）
     const y = e.target.closest(".yaku li[data-yaku]");
     if (y) {
@@ -1103,9 +1154,21 @@
     });
     return `<div class="scores">${cells.join("")}</div>`;
   }
-  function winHtml(w, res) {
-    const yaku = w.yaku.filter(y => y[1] > 0).map(y =>
-      `<li data-yaku="${esc(y[0])}"><span>${esc(y[0])}</span><b>${w.yakuman ? "役満" : y[1] + "飜"}</b></li>`).join("");
+  // 結果の板で役を1つずつ出す（本人の注文 2026-12-04。雀魂の形）。時刻は板が出てからの秒。style.css の .rv が --d だけ待って出す
+  const REVEAL = { first: 0.5, step: 0.45, total: 0.55, scores: 0.6 };
+  let revealTimers = [];
+  function stopReveal() { for (const id of revealTimers) clearTimeout(id); revealTimers = []; }
+  /** 役の出る時刻を決める。返すのは {at: [役ごとの秒], total: 点数の秒, end: 次の和了の始まりの秒}。 */
+  function revealPlan(w, t0) {
+    const n = w.yaku.filter(y => y[1] > 0).length;
+    const at = Array.from({ length: n }, (_, i) => t0 + REVEAL.first + i * REVEAL.step);
+    const total = (n ? at[n - 1] : t0) + REVEAL.step + REVEAL.total;
+    return { at, total, end: total + REVEAL.step };
+  }
+  const sec = s => `${(speed(s * 1000) / 1000).toFixed(3)}s`;
+  function winHtml(w, res, plan) {
+    const yaku = w.yaku.filter(y => y[1] > 0).map((y, i) =>
+      `<li class="rv" style="--d:${sec(plan.at[i])}" data-yaku="${esc(y[0])}"><span>${esc(y[0])}</span><b>${w.yakuman ? "役満" : y[1] + "飜"}</b></li>`).join("");
     const name = limitName(w);
     const [pts, unit] = pointsText(w);
     // 満貫〜役満の文字の色（本人の注文 2026-11-27。style.css の .lim）。数え役満も役満と同じ見た目
@@ -1116,21 +1179,33 @@
         ${w.tsumo ? "" : `<span class="from">← ${esc(v.names[w.from])}</span>`}</div>
       <div class="res-hand">
         <div class="grp">${w.hand.map(t => tile(t)).join("")}</div>
-        <div class="grp">${tile(w.tile)}</div>
+        <div class="grp">${tile(w.tile, `win ${settings.winFx}`, "", fxHtml(settings.winFx))}</div>
         ${w.melds.map(m => meldHtml(m, w.seat, "grp")).join("")}
       </div>
       <div class="res-dora"><span>ドラ</span><div class="grp">${res.doraInd.map(t => tile(t)).join("")}</div>
         ${w.riichi ? `<span>裏ドラ</span><div class="grp">${res.uraInd.map(t => tile(t)).join("")}</div>` : ""}</div>
       <ul class="yaku">${yaku}</ul>
       <div class="yaku-desc"></div>
-      <div class="res-total">${head}<b>${pts}</b>${unit}</div>
+      <div class="res-total rv stamp" style="--d:${sec(plan.total)}">${head}<b>${pts}</b>${unit}</div>
     </div>`;
   }
   function showResult(round) {
     const res = v.result;
     let body;
+    stopReveal();
     if (res.type === "win") {
-      body = res.wins.map(w => winHtml(w, res)).join("") + scoresHtml(res);
+      let t = 0;
+      const parts = res.wins.map(w => {
+        const plan = revealPlan(w, t);
+        t = plan.end;
+        // 役ごとに鈴、点数で和音（音も雀魂の形に合わせて足した。Claude の判断 2026-12-04）
+        plan.at.forEach((s, i) => revealTimers.push(setTimeout(() => Sound.se("yaku" + Math.min(i, 7)), speed(s * 1000))));
+        revealTimers.push(setTimeout(() => Sound.se(w.yakuman || w.base >= 2000 ? "totalBig" : "total"), speed(plan.total * 1000)));
+        return winHtml(w, res, plan);
+      });
+      const scoresAt = t - REVEAL.step + REVEAL.scores;
+      body = parts.join("") + scoresHtml(res).replace('class="scores"', `class="scores rv" style="--d:${sec(scoresAt)}"`);
+      revealTimers.push(setTimeout(() => { revealTimers = []; }, speed((scoresAt + 0.4) * 1000))); // 出し終えたら、板を押しても飛ばさない
     } else {
       let tags = null;
       if (res.reason === "exhaustive") {
@@ -1293,6 +1368,16 @@
     const isCall = sc.kind === "call", asked = isCall ? sv.options.tile : null; // 鳴きの場面: 鳴くかを聞かれた牌（河で光らせる）
     const dora = sv.doraInd.map(t => MJ.doraOf(kindOf(t)));
     const dc = id => (isDora(id, dora) ? " dora" : "");
+    // 相手の手（仕様書 6.11章「相手の手」）。局の結果が出てから届くので、届く前・古い記録の場面には無い
+    const oth = new Map((Review.others(sc) || []).map(o => [o.seat, o]));
+    const othHtml = s => {
+      const o = oth.get(s);
+      if (!o) return "";
+      const st = o.shanten < 0 ? '<span class="st">和了の形</span>'
+        : o.shanten === 0 ? `<span class="st tp">テンパイ</span>${o.waits.length ? `<span class="wt">待ち</span>${o.waits.map(k => kindTile(k)).join("")}` : ""}`
+        : `<span class="st">${o.shanten}シャンテン</span>`;
+      return `<div class="rv-ohand"><span class="tiles">${o.hand.map(id => tile(id, dc(id))).join("")}${o.drawn !== null ? tile(o.drawn, "drawn" + dc(o.drawn)) : ""}</span><span class="rv-ost">${st}</span></div>`;
+    };
     const seatLine = (s, lab) => {
       let side = false;
       const river = sv.rivers[s].map(e => {
@@ -1302,10 +1387,10 @@
         side = false;
         return h;
       }).join("");
-      return `<div class="rv-seat ${s === me ? "me" : ""}"><div class="rv-who"><span class="lab">${lab}</span>
+      return `<div class="rv-seat ${s === me ? "me" : ""} ${s !== me && oth.has(s) ? "has-oh" : ""}"><div class="rv-who"><span class="lab">${lab}</span>
         <span class="wd">${WIND[(s - sv.oya + 4) % 4]}</span><span class="nm">${esc(sv.names[s])}</span><span class="sc">${sv.scores[s]}</span>
         ${sv.riichi[s] ? '<span class="rc">リーチ</span>' : ""}</div>
-        <div class="rv-river">${river}</div>${sv.melds[s].length ? `<div class="rv-melds">${sv.melds[s].map(m => meldHtml(m, s)).join("")}</div>` : ""}</div>`;
+        ${s === me ? "" : othHtml(s)}<div class="rv-river">${river}</div>${sv.melds[s].length ? `<div class="rv-melds">${sv.melds[s].map(m => meldHtml(m, s)).join("")}</div>` : ""}</div>`;
     };
     const opp = [3, 2, 1].map(pos => seatLine((me + pos) % 4, SEAT_LABEL[pos])).join("");
     const memo = `<textarea class="rv-memo" data-rv-memo rows="2" maxlength="${Review.MEMO_MAX}" placeholder="メモ">${esc(sc.memo || "")}</textarea>`;
@@ -1819,6 +1904,7 @@
     for (const b of document.querySelectorAll("#cpuSeg button")) b.classList.toggle("on", b.dataset.v === cpuLevel());
     $('#cpuSeg [data-v="mortal"]').classList.toggle("hidden", !mortalOk);
     for (const b of document.querySelectorAll("#openSeg button")) b.classList.toggle("on", (b.dataset.v === "open") === settings.openHands);
+    for (const b of document.querySelectorAll("#fxSeg button")) b.classList.toggle("on", b.dataset.v === settings.winFx);
     $("#statsBtn").classList.toggle("hidden", !statsRows().length); // 記録が1人分以上あるとき
     reviews = loadReviews();
     $("#reviewBtn").classList.toggle("hidden", !reviews.games.length); // 印を付けた対局が1つ以上あるとき
@@ -1931,6 +2017,12 @@
     b.classList.toggle("on", settings.openHands);
     b.querySelector("span").textContent = settings.openHands ? "手牌を隠す" : "手牌を開ける";
   }
+  $("#fxSeg").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b || !WIN_FX.includes(b.dataset.v)) return;
+    settings.winFx = b.dataset.v;
+    saveSettings(); drawHome();
+  });
   $("#openSeg").addEventListener("click", e => {
     const b = e.target.closest("button");
     if (!b) return;

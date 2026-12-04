@@ -10,7 +10,7 @@
  *   Sound.setStyle("chime")      雰囲気を変える（鳴っている BGM も入れ替える）。
  *   Sound.setLevel("all"|"se"|"off")  すべて／効果音だけ／鳴らさない。
  *   Sound.bgm("normal"|"riichi"|null) BGM を切り替える（同じなら何もしない。0.8 秒で入れ替わる）。
- *   Sound.se(name)               効果音。name は SE の名前（discard call riichi win ryukyoku start end）。
+ *   Sound.se(name)               効果音。name は SE の名前（discard call riichi win ryukyoku start end yaku0〜yaku7 total totalBig）。
  * 書き出し（tools/sound-render.js）は Sound.engine(ctx, style) を OfflineAudioContext に対して直接使う。
  */
 (function (root) {
@@ -243,7 +243,11 @@
       ryukyoku(t) { [79, 76, 71].forEach((m, i) => bell(seBus, m, t + i * 0.14, 0.18, { ...B5, dur: 0.35 })); },
       start(t) { bell(seBus, 91, t, 0.16, { ...B5, dur: 0.35 }); },
       end(t) { for (const m of [55, 67, 71, 74, 78]) epiano(seBus, m, t, 0.6, 0.12, 0.1); bell(seBus, 91, t, 0.16, { ...B5, dur: 0.7 }); },
+      // 結果の板で役が1つ出るたび（yaku0〜yaku7。1つ目から音が1段ずつ上がる）と、点数が出たとき（満貫以上は totalBig）
+      total(t) { [79, 83, 86].forEach(m => bell(seBus, m, t, 0.08, { ...B5, dur: 0.5 })); epiano(seBus, 55, t, 0.4, 0.05, 0.1); },
+      totalBig(t) { [79, 83, 86, 91].forEach((m, i) => bell(seBus, m, t + i * 0.03, 0.09, { ...B5, dur: 0.7 })); for (const m of [43, 55, 67, 71, 74]) epiano(seBus, m, t, 0.7, 0.07, 0.1); },
     };
+    [79, 81, 83, 86, 88, 91, 93, 95].forEach((m, i) => { SE["yaku" + i] = t => bell(seBus, m, t, 0.16, { ...B5, dur: 0.3 }); });
 
     let style = STYLE[styleName] ? styleName : "chime";
     /** BGM の1回の流れ。start から mode の曲を、until まで予約する（何度呼んでもよい。予約済みの小節は飛ばす）。 */

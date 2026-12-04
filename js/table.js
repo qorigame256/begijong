@@ -23,6 +23,8 @@
  *   rigShown  「牌操作あり」の札を出すか
  *   open      手牌を開けている間（仕様書 6.7章）だけ、席ごとの {hand: ツモった牌を除いた手（小さい順）, drawn: ツモった牌 | null}。受け取る席の分は null。
  *             開けていないとき・局の前は null。view には入れない（CPU とアシストは view だけを見るので、開いた手を使わない）。
+ *   rvHands   局の結果が出てから（phase が roundEnd・gameEnd の間）だけ、この局でこの席に出した問いの番号ごとの、問いを出した時点の相手の手
+ *             {ask: open と同じ形}（振り返り用。仕様書 6.11章「相手の手」）。局の途中は null（対局中に手がもれないように）。
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./game.js"), require("./cpu.js"));
@@ -82,6 +84,7 @@
       this.evSent = [0, 0, 0, 0];
       this.ask = [0, 0, 0, 0];
       this.askObj = [null, null, null, null];
+      this.askHands = [{}, {}, {}, {}]; // この局の、席ごとの問いの番号 → その問いを出した時点の相手の手（packet の rvHands。局の結果が出てから送る）
       this.round = 0;
       this.tally = { rounds: 0, wins: [0, 0, 0, 0], dealins: [0, 0, 0, 0] }; // 戦績に使う局ごとの集計（打った局・和了・放銃）
       this.tallied = 0; // 集計に入れた局（this.round の値）
@@ -164,7 +167,7 @@
     _packet(seat, retry) {
       const g = this.g, view = g.view(seat), o = view.options;
       if (o) {
-        if (o !== this.askObj[seat]) { this.askObj[seat] = o; this.ask[seat]++; }
+        if (o !== this.askObj[seat]) { this.askObj[seat] = o; this.ask[seat]++; this.askHands[seat][this.ask[seat]] = this._hands(seat); }
         if (this._auto(seat, o) || this._held()) view.options = null;
       }
       const events = g.events.slice(this.evSent[seat]);
@@ -175,12 +178,18 @@
         retry: !!retry,
         rigShown: !!(g.rig.config.showToAll && g.rig.active),
         open: this._openHands(seat),
+        // 振り返りの相手の手（仕様書 6.11章）。局の結果が出るまでは送らない（対局中に手がもれないように）
+        rvHands: g.phase === "roundEnd" || g.phase === "gameEnd" ? this.askHands[seat] : null,
       };
     }
     /** packet の open（仕様書 6.7章）。 */
     _openHands(seat) {
+      return this.openHands ? this._hands(seat) : null;
+    }
+    /** いまの相手3人の手（受け取る席 seat の分は null）。局の前は null。 */
+    _hands(seat) {
       const r = this.g.r;
-      if (!this.openHands || !r) return null;
+      if (!r) return null;
       return [0, 1, 2, 3].map(s => {
         if (s === seat) return null;
         const drawn = r.turn === s && r.drawn !== null && r.hands[s].includes(r.drawn) ? r.drawn : null;
@@ -285,7 +294,7 @@
       if (first) g.startRound(); else g.nextRound();
       this.confirmed.clear();
       this.dirty = true;
-      if (g.phase !== "gameEnd") this.round++;
+      if (g.phase !== "gameEnd") { this.round++; this.askHands = [{}, {}, {}, {}]; } // 終局なら最後の局の分を残す（最後の画面の送り直しにも載せる）
     }
     async _loop(my) {
       const g = this.g, T = this.timing;

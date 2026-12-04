@@ -12,6 +12,9 @@
  *           act: 答え {type: "pass"|"ron"|"pon"|"chi"|"minkan", own: 手から出した牌の id（pass・ron は []）},
  *           aiBest: Mortal のおすすめ（"pass"|"ron"|"pon"|"chi"|"kan"。聞けなかったら null）, aiOwn: Mortal が鳴くとした手の牌の id（無ければ null）, memo}
  *     打牌の場面には kind が無い（v1 のまま。古い記録もそのまま読める）。
+ *     どちらの場面にも others: その場面の時点の相手の手 [4]（自分の席は null。席ごとに {hand: ツモった牌を除いた手, drawn: ツモった牌 | null}）。
+ *           局の結果が出てから部屋主が送る（packet の rvHands。仕様書 6.11章「相手の手」）。届く前・古い記録は null。
+ *   Review.others(scene) → 相手の席ごとの [{seat, hand, drawn, shanten, waits}]（others が無ければ null）
  *   Review.normalize(何でも) → 決まった形の記録（読めない分は捨てる）
  *   Review.scene(view, action, hint) → 場面（hint は mortal.js の hint の答え。無ければ null）。鳴きの問いの答えなら鳴きの場面
  *   Review.callRows(scene) → 鳴きの場面の表の行（Assist.callRows に、答えた行 act と Mortal の行 ai の印を足したもの）
@@ -47,14 +50,14 @@
       const type = action.type === "kan" ? "minkan" : action.type;
       const own = type === "pon" || type === "chi" ? action.tiles.slice() : type === "minkan" ? view.hand.filter(t => kindOf(t) === kindOf(view.options.tile)) : [];
       const h = hint && hint.kind === "call" ? hint : null;
-      return { kind: "call", n: 0, view: snap, act: { type, own }, aiBest: h ? String(h.best) : null, aiOwn: h && Array.isArray(h.own) ? h.own.slice() : null, memo: "" };
+      return { kind: "call", n: 0, view: snap, act: { type, own }, aiBest: h ? String(h.best) : null, aiOwn: h && Array.isArray(h.own) ? h.own.slice() : null, memo: "", others: null };
     }
     const h = hint && hint.kind === "turn" ? hint : null;
     return {
       n: 0, view: snap, cut: action.id, riichi: !!action.riichi,
       ai: h ? h.discards.slice(0, AI_MAX).map(x => x.id) : null,
       aiRiichi: h && isId(h.riichi) ? h.riichi : null,
-      aiBest: h ? String(h.best) : null, memo: "",
+      aiBest: h ? String(h.best) : null, memo: "", others: null,
     };
   }
 
@@ -77,16 +80,35 @@
         kind: "call", n, view: s.view, act: { type: s.act.type, own: s.act.own.slice() },
         aiBest: AI_CALL.includes(s.aiBest) ? s.aiBest : null,
         aiOwn: Array.isArray(s.aiOwn) && s.aiOwn.every(isId) ? s.aiOwn.slice() : null,
-        memo: memoText(s.memo),
+        memo: memoText(s.memo), others: cleanOthers(s.others, s.view.seat),
       };
     }
     return {
       n, view: s.view, cut: s.cut, riichi: s.riichi === true,
       ai: Array.isArray(s.ai) ? s.ai.filter(isId).slice(0, AI_MAX) : null,
       aiRiichi: isId(s.aiRiichi) ? s.aiRiichi : null, aiBest: typeof s.aiBest === "string" ? s.aiBest : null,
-      memo: memoText(s.memo), // 打牌の場面
+      memo: memoText(s.memo), others: cleanOthers(s.others, s.view.seat), // 打牌の場面
     };
   }
+  /** 相手の手（場面の others・packet の rvHands の1件）を決まった形にする。自分の席 me は null。読めなければ null。 */
+  function cleanOthers(x, me) {
+    if (!Array.isArray(x) || x.length !== 4) return null;
+    const out = [0, 1, 2, 3].map(s => {
+      const o = x[s];
+      if (s === me || !o || !Array.isArray(o.hand) || !o.hand.every(isId) || o.hand.length > 14) return null;
+      return { hand: o.hand.slice(), drawn: isId(o.drawn) ? o.drawn : null };
+    });
+    return out.some(o => o) ? out : null;
+  }
+  function others(sc) {
+    if (!sc.others) return null;
+    const v = sc.view;
+    return [0, 1, 2, 3].filter(s => sc.others[s]).map(s => {
+      const o = sc.others[s], st = Assist.handState(o.hand.concat(o.drawn !== null ? [o.drawn] : []), (v.melds[s] || []).length);
+      return { seat: s, hand: o.hand, drawn: o.drawn, shanten: st.shanten, waits: st.waits };
+    });
+  }
+
   function normalize(o) {
     const games = [];
     if (o && Array.isArray(o.games)) {
@@ -168,5 +190,5 @@
     return one(view.hand) + (drawn !== null ? one([drawn]) : "");
   }
 
-  return { normalize, scene, put, drop, rows, callRows, memoText, mpsz, GAMES_MAX, SCENES_MAX, MEMO_MAX };
+  return { normalize, scene, put, drop, rows, callRows, memoText, mpsz, others, cleanOthers, GAMES_MAX, SCENES_MAX, MEMO_MAX };
 });

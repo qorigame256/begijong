@@ -111,13 +111,13 @@ button { font-family: inherit; color: inherit; }
 }
 .river .tile.side { align-self: center; } /* 立直の宣言牌は、列の下端でなく上下の中心に置く */
 .river .tile.tg .face { filter: brightness(.86); }
-/* 最後の捨て牌（本人決定 2026-11-22。4案の比較画像から C）: 太い金の縁と光で少し浮かせ、捨てた人の側（牌の下＝手前）に金の三角。
+/* 最後の捨て牌（本人決定 2026-11-22。4案の比較画像から C）: 太い金の縁と光、捨てた人の側（牌の下＝手前）に金の三角。
+   着いた位置はほかの河の牌と同じ（本人の注文 2026-12-04。前は 0.7u 中央の側へ浮かせていた）。
    捨てた瞬間だけ、捨てた人の側（卓の端）から河の位置へ滑って着く（.drop。本人の注文 2026-11-27。前は中央の側から落ちてきた。
    ui.js の riverHtml が付け、描き直しても続きから動くよう --drop を入れる。卓は席ごとに回してあるので、どの席も牌の下＝その人の側） */
 .river .tile.last { z-index: 2; }
 .river .tile.last .face {
   outline: calc(var(--u) * 0.5) solid #ffd76a; outline-offset: calc(var(--u) * 0.05);
-  translate: 0 calc(var(--u) * -0.7); /* transform でなく translate で浮かせる（立直の宣言牌は transform で横に回してあるため） */
   box-shadow: 0 0 calc(var(--u) * 1.6) calc(var(--u) * 0.35) rgba(255, 215, 106, .9), 0 calc(var(--u) * 1) calc(var(--u) * 0.8) rgba(0, 0, 0, .5);
 }
 .river .tile.last:not(.ask)::after {
@@ -131,7 +131,7 @@ button { font-family: inherit; color: inherit; }
 @keyframes lastdropmk { 0%, 70% { opacity: 0; } 100% { opacity: 1; } }
 @keyframes lastdrop {
   from { translate: 0 calc(var(--u) * 9); scale: 1.08; opacity: .25; }
-  to { translate: 0 calc(var(--u) * -0.7); scale: 1; opacity: 1; }
+  to { translate: 0 0; scale: 1; opacity: 1; }
 }
 @keyframes lastglow { from { outline-color: rgba(255, 215, 106, .55); } to { outline-color: rgba(255, 215, 106, 1); } }
 /* 鳴きを聞かれている捨て牌（仕様書 6章⑭）: 橙の太い縁と、右から指す矢印（最後の捨て牌は列の右端なので、右はいつも空いている）。
@@ -512,6 +512,15 @@ button { font-family: inherit; color: inherit; }
 .yaku li b { color: var(--gold2); font-weight: 700; }
 .yaku li[data-yaku] { cursor: pointer; }
 .yaku li.on span { color: var(--gold2); }
+/* 役を1つずつ出す（本人の注文 2026-12-04。ui.js の revealPlan が --d に出す時刻を入れる）。役は左から滑って、点数は押印のように大きく出て縮む。
+   板を押すと .skip で残りを一度に出す */
+.rv { animation: rvIn .32s ease-out both; animation-delay: var(--d, 0s); }
+.rv.stamp { animation: rvStamp .4s cubic-bezier(.2, 1.4, .4, 1) both; animation-delay: var(--d, 0s); transform-origin: 85% 50%; }
+.scores.rv { animation-name: rvFade; }
+.card.skip .rv { animation: none; }
+@keyframes rvIn { from { opacity: 0; translate: -28px 0; } to { opacity: 1; translate: 0 0; } }
+@keyframes rvStamp { from { opacity: 0; scale: 1.9; } 60% { opacity: 1; } to { opacity: 1; scale: 1; } }
+@keyframes rvFade { from { opacity: 0; } to { opacity: 1; } }
 .yaku-desc { margin: -4px 0 12px; font-size: 14px; line-height: 1.5; color: #cfd8d3; }
 .yaku-desc:empty { display: none; }
 .yaku-desc b { margin-right: 12px; font-family: var(--serif); color: var(--gold2); }
@@ -768,6 +777,19 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 .rv-river, .rv-melds { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px 1px; min-height: calc(var(--u) * 3.3); }
 .rv-melds { gap: 2px 8px; }
 .rv-river .tile.tg .face { filter: brightness(.86); }
+/* 相手の手（仕様書 6.11章「相手の手」）: 席の行の河の上に、手牌とシャンテン数・待ち。has-oh の行だけ2段にする */
+.rv-seat.has-oh .rv-ohand { grid-column: 2 / -1; }
+.rv-seat.has-oh .rv-river { grid-column: 2; }
+.rv-seat.has-oh .rv-melds { grid-column: 3; }
+.rv-ohand { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 14px; }
+.rv-ohand .tiles { display: flex; align-items: flex-end; }
+.rv-ohand .tile { --w: 2.8; }
+.rv-ohand .tile.drawn { margin-left: calc(var(--u) * 0.8); }
+.rv-ost { display: inline-flex; align-items: flex-end; gap: 2px; font-size: 12px; color: #cfd8d3; white-space: nowrap; }
+.rv-ost .st { margin-right: 6px; }
+.rv-ost .st.tp { color: #ffb48a; font-weight: 700; }
+.rv-ost .wt { margin-right: 3px; color: #a9b8b2; }
+.rv-ost .tile { --w: 2.4; }
 .rv-hand { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; padding: 10px 0 16px; }
 .rv-hand .tile { --w: 4.3; }
 .rv-hand .tile[data-rv-row] { cursor: pointer; }
@@ -816,4 +838,102 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 .rv-call td.rv-yk .a-yaku { margin: 1px 3px 1px 0; }
 .rv-call .rv-pt { margin-right: 8px; color: #ffe08a; font-weight: 700; }
 .rv-call .rv-bad { color: #ff9f8f; }
-@media (max-width: 700px) { .rv-seat { grid-template-columns: 1fr; gap: 4px; } }
+@media (max-width: 700px) { .rv-seat { grid-template-columns: 1fr; gap: 4px; } .rv-seat.has-oh > * { grid-column: auto; } }
+
+/* ---------- 和了牌の演出（本人決定 2026-12-04。4案の比較画像から「全部入れて選べる形」。既定は金の光。ui.js の fxHtml・WIN_FX） ----------
+   牌に .win と案の名前（gold sakura flame thunder）を付け、中に <i class="wfx back 案">（牌の後ろ）と <i class="wfx front 案">（前）を置く。
+   --tw は牌の幅。--fxd は動きの始まり（卓の上は ui.js の fxStyle が負の値を入れ、盤面を描き直しても続きから動かす）。
+   どの動きも animation-delay を --fxd から決める（shorthand の遅れを直に書くと --fxd が効かなくなる） */
+.tile.win { z-index: 4; }
+.tile.win { --tw: calc(var(--u) * var(--w)); }
+.wfx { --tw: max(calc(var(--u) * var(--w)), calc(var(--u) * 5.4)); } /* 演出は小さい牌（他家の手）でも自分の手牌の大きさ（5.4u）より小さくしない */
+.wfx { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+/* 卓は席ごとに回してあるので、演出だけを回し戻して、炎・稲妻・花びらの落ちる向きを見る人から見て上下にそろえる（Claude の判断 2026-12-04） */
+.pos1 .wfx { rotate: 90deg; }
+.pos2 .wfx { rotate: 180deg; }
+.pos3 .wfx { rotate: -90deg; }
+.wfx.back { z-index: -1; } /* 牌の後ろ（.tile.win が重なりの基準になる） */
+.wfx.front { z-index: 3; }
+.wfx > b { position: absolute; left: 0; top: 0; display: block; }
+.wfx .glow { width: calc(var(--tw) * 3.2); height: calc(var(--tw) * 3.6); margin: calc(var(--tw) * -1.8) 0 0 calc(var(--tw) * -1.6); border-radius: 50%; }
+.wfx .p { width: 0; height: 0; }
+.wfx .p::before { content: ""; position: absolute; }
+
+/* ---- A 金の光が弾ける ---- */
+.wfx.gold .glow { background: radial-gradient(closest-side, rgba(255, 226, 140, .85), rgba(255, 190, 60, .35) 55%, transparent);
+  animation: fxGlowIn .5s ease-out both, fxPulse 1.4s ease-in-out infinite alternate; animation-delay: var(--fxd, 0s), calc(var(--fxd, 0s) + .5s); }
+.wfx.gold .ring { width: calc(var(--tw) * 1.6); height: calc(var(--tw) * 1.6); margin: calc(var(--tw) * -0.8) 0 0 calc(var(--tw) * -0.8); border-radius: 50%;
+  border: calc(var(--tw) * 0.08) solid #ffe08a; box-shadow: 0 0 calc(var(--tw) * 0.3) #ffc23d, inset 0 0 calc(var(--tw) * 0.3) #ffc23d;
+  animation: fxRing .8s ease-out both; animation-delay: var(--fxd, 0s); }
+.wfx.gold .ring.r2 { border-width: calc(var(--tw) * 0.04); animation-delay: calc(var(--fxd, 0s) + .18s); }
+.wfx.gold .rays { width: calc(var(--tw) * 4.4); height: calc(var(--tw) * 4.4); margin: calc(var(--tw) * -2.2) 0 0 calc(var(--tw) * -2.2); border-radius: 50%;
+  background: repeating-conic-gradient(rgba(255, 236, 170, .75) 0 5deg, transparent 5deg 30deg);
+  -webkit-mask: radial-gradient(closest-side, #000 18%, transparent 100%); mask: radial-gradient(closest-side, #000 18%, transparent 100%);
+  animation: fxRaysIn .6s ease-out both, fxSpin 9s linear infinite; animation-delay: var(--fxd, 0s), var(--fxd, 0s); }
+.wfx.gold .p::before { width: calc(var(--tw) * 0.13); height: calc(var(--tw) * 0.13); margin: calc(var(--tw) * -0.065); border-radius: 50%; background: #fff4c4; box-shadow: 0 0 calc(var(--tw) * 0.15) calc(var(--tw) * 0.05) #ffc23d; }
+.wfx.gold .p { animation: fxFly .9s cubic-bezier(.15, .7, .3, 1) both; animation-delay: var(--fxd, 0s); }
+.tile.win.gold .face { animation: fxFaceGold 1.4s ease-in-out infinite alternate; animation-delay: var(--fxd, 0s); }
+
+/* ---- B 桜が舞う ---- */
+.wfx.sakura .glow { background: radial-gradient(closest-side, rgba(255, 200, 225, .8), rgba(255, 140, 190, .3) 55%, transparent);
+  animation: fxGlowIn .6s ease-out both, fxPulse 1.6s ease-in-out infinite alternate; animation-delay: var(--fxd, 0s), calc(var(--fxd, 0s) + .6s); }
+.wfx.sakura .ring { width: calc(var(--tw) * 1.6); height: calc(var(--tw) * 1.6); margin: calc(var(--tw) * -0.8) 0 0 calc(var(--tw) * -0.8); border-radius: 50%;
+  border: calc(var(--tw) * 0.05) solid rgba(255, 210, 230, .9); box-shadow: 0 0 calc(var(--tw) * 0.3) #ff8fc0;
+  animation: fxRing 1s ease-out both; animation-delay: var(--fxd, 0s); }
+.wfx.sakura .p::before { width: calc(var(--tw) * 0.26); height: calc(var(--tw) * 0.2); margin: calc(var(--tw) * -0.1) 0 0 calc(var(--tw) * -0.13);
+  border-radius: 60% 0 60% 0; background: linear-gradient(135deg, #fff0f6, #ffb3d1 60%, #ff86b6); box-shadow: 0 0 calc(var(--tw) * 0.08) rgba(255, 120, 170, .6); }
+.wfx.sakura .p { animation: fxPetal 2.2s cubic-bezier(.2, .6, .4, 1) both; animation-delay: calc(var(--fxd, 0s) + var(--pd, 0s)); }
+.tile.win.sakura .face { animation: fxFaceSakura 1.6s ease-in-out infinite alternate; animation-delay: var(--fxd, 0s); }
+
+/* ---- C 炎が立つ ---- */
+.wfx.flame .glow { background: radial-gradient(closest-side, rgba(255, 170, 60, .85), rgba(255, 80, 20, .35) 55%, transparent);
+  animation: fxGlowIn .4s ease-out both, fxPulse .5s ease-in-out infinite alternate; animation-delay: var(--fxd, 0s), calc(var(--fxd, 0s) + .4s); }
+.wfx.flame .fl { width: calc(var(--tw) * 1.1); height: calc(var(--tw) * 2.2); margin: calc(var(--tw) * -1.75) 0 0 calc(var(--tw) * -0.55); transform-origin: 50% 100%;
+  border-radius: 50% 50% 45% 45% / 65% 65% 35% 35%; mix-blend-mode: screen; filter: blur(calc(var(--tw) * 0.06));
+  background: radial-gradient(ellipse 50% 60% at 50% 78%, #fff6c0 0%, #ffd24a 25%, #ff7a1a 55%, rgba(220, 40, 10, .6) 75%, transparent 100%);
+  animation: fxFlameIn .35s ease-out both, fxFlicker .32s ease-in-out infinite alternate; animation-delay: var(--fxd, 0s), calc(var(--fxd, 0s) + .35s + var(--fo, 0s)); }
+.wfx.flame .fl.f1 { left: calc(var(--tw) * -0.55); scale: .8; --fo: -.1s; }
+.wfx.flame .fl.f2 { left: calc(var(--tw) * 0.55); scale: .85; --fo: -.22s; }
+.wfx.flame .fl.f3 { scale: 1.25; --fo: -.05s; }
+.wfx.flame .p::before { width: calc(var(--tw) * 0.09); height: calc(var(--tw) * 0.09); margin: calc(var(--tw) * -0.045); border-radius: 50%; background: #ffe08a; box-shadow: 0 0 calc(var(--tw) * 0.12) #ff7a1a; }
+.wfx.flame .p { animation: fxEmber 1.1s ease-out infinite; animation-delay: calc(var(--fxd, 0s) + var(--pd, 0s)); }
+.tile.win.flame .face { animation: fxFaceFlame .5s ease-in-out infinite alternate; animation-delay: var(--fxd, 0s); }
+
+/* ---- D 雷が落ちる ---- */
+.wfx.thunder .glow { background: radial-gradient(closest-side, rgba(190, 225, 255, .85), rgba(90, 150, 255, .35) 55%, transparent);
+  animation: fxGlowIn .25s ease-out both, fxPulse .9s ease-in-out infinite alternate; animation-delay: var(--fxd, 0s), calc(var(--fxd, 0s) + .3s); }
+.wfx.thunder .flash { width: calc(var(--tw) * 7); height: calc(var(--tw) * 7); margin: calc(var(--tw) * -3.5) 0 0 calc(var(--tw) * -3.5); border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, .95), rgba(200, 230, 255, .5) 40%, transparent);
+  animation: fxFlash .5s ease-out both; animation-delay: var(--fxd, 0s); }
+.wfx.thunder .bolt { width: calc(var(--tw) * 1.2); height: calc(var(--tw) * 2.6); margin: calc(var(--tw) * -2.7) 0 0 calc(var(--tw) * -0.6);
+  background: linear-gradient(#e8f4ff, #ffffff); filter: drop-shadow(0 0 calc(var(--tw) * 0.08) #7ab8ff) drop-shadow(0 0 calc(var(--tw) * 0.2) #3d8bff);
+  clip-path: polygon(55% 0, 70% 0, 50% 38%, 72% 38%, 30% 100%, 42% 55%, 22% 55%);
+  animation: fxBolt 2s linear infinite; animation-delay: var(--fxd, 0s); }
+.wfx.thunder .bolt.b2 { scale: -.7 .7; translate: calc(var(--tw) * 0.5) calc(var(--tw) * 0.6); animation-delay: calc(var(--fxd, 0s) + .07s); }
+.wfx.thunder .p::before { width: calc(var(--tw) * 0.05); height: calc(var(--tw) * 0.32); margin: calc(var(--tw) * -0.16) 0 0 calc(var(--tw) * -0.025); border-radius: 2px; background: #f2f9ff; box-shadow: 0 0 calc(var(--tw) * 0.12) #5aa2ff; }
+.wfx.thunder .p { animation: fxSpark .5s ease-out both; animation-delay: calc(var(--fxd, 0s) + .05s); }
+.tile.win.thunder .face { animation: fxFaceThunder .9s steps(1, end) infinite; animation-delay: var(--fxd, 0s); }
+
+/* ---- 動き ---- */
+@keyframes fxGlowIn { from { opacity: 0; scale: .3; } 40% { opacity: 1; scale: 1.15; } to { opacity: .85; scale: 1; } }
+@keyframes fxPulse { from { opacity: .85; } to { opacity: .5; } }
+@keyframes fxRing { from { opacity: 1; scale: .25; } 70% { opacity: .7; } to { opacity: 0; scale: 2.8; } }
+@keyframes fxRaysIn { from { opacity: 0; scale: .2; } 50% { opacity: 1; } to { opacity: .55; scale: 1; } }
+@keyframes fxSpin { to { rotate: 1turn; } }
+@keyframes fxFly { from { transform: rotate(var(--a)) translateY(0) scale(1.4); opacity: 1; } 70% { opacity: 1; } to { transform: rotate(var(--a)) translateY(calc(var(--tw) * -1 * var(--r, 1.7))) scale(.4); opacity: 0; } }
+@keyframes fxPetal {
+  from { transform: rotate(var(--a)) translateY(0) rotate(0deg) scale(.6); opacity: 0; }
+  8% { opacity: 1; }
+  45% { transform: rotate(var(--a)) translateY(calc(var(--tw) * -1 * var(--r, 1.6))) rotate(200deg) scale(1); opacity: 1; }
+  to { transform: rotate(var(--a)) translateY(calc(var(--tw) * -1 * var(--r, 1.6) - var(--tw) * 0.2)) rotate(420deg) scale(.9) translateY(calc(var(--tw) * 0.9)); opacity: 0; }
+}
+@keyframes fxFlameIn { from { opacity: 0; transform: scaleY(.2); } 60% { opacity: 1; transform: scaleY(1.35); } to { opacity: 1; transform: scaleY(1); } }
+@keyframes fxFlicker { from { transform: scaleY(.88) scaleX(1.05) skewX(-3deg); } to { transform: scaleY(1.12) scaleX(.94) skewX(3deg); } }
+@keyframes fxEmber { from { transform: translate(var(--x, 0), calc(var(--tw) * 0.3)); opacity: 0; } 15% { opacity: 1; } to { transform: translate(calc(var(--x, 0) * 1.6), calc(var(--tw) * -2)); opacity: 0; } }
+@keyframes fxFlash { from { opacity: 0; scale: .5; } 12% { opacity: 1; scale: 1; } to { opacity: 0; scale: 1.1; } }
+@keyframes fxBolt { 0% { opacity: 0; } 1% { opacity: 1; } 6% { opacity: .2; } 8% { opacity: 1; } 14%, 100% { opacity: 0; } }
+@keyframes fxSpark { from { transform: rotate(var(--a)) translateY(calc(var(--tw) * -0.5)) scaleY(1); opacity: 1; } to { transform: rotate(var(--a)) translateY(calc(var(--tw) * -1.6)) scaleY(.3); opacity: 0; } }
+@keyframes fxFaceGold { from { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffe08a, 0 0 calc(var(--tw) * 0.35) calc(var(--tw) * 0.1) rgba(255, 200, 70, .9); } to { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffe08a, 0 0 calc(var(--tw) * 0.2) calc(var(--tw) * 0.04) rgba(255, 200, 70, .6); } }
+@keyframes fxFaceSakura { from { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffc6dd, 0 0 calc(var(--tw) * 0.35) calc(var(--tw) * 0.1) rgba(255, 130, 180, .85); } to { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffc6dd, 0 0 calc(var(--tw) * 0.2) calc(var(--tw) * 0.04) rgba(255, 130, 180, .55); } }
+@keyframes fxFaceFlame { from { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffb347, 0 0 calc(var(--tw) * 0.4) calc(var(--tw) * 0.12) rgba(255, 110, 30, .9); } to { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffb347, 0 0 calc(var(--tw) * 0.25) calc(var(--tw) * 0.06) rgba(255, 110, 30, .6); } }
+@keyframes fxFaceThunder { 0% { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #bfe0ff, 0 0 calc(var(--tw) * 0.4) calc(var(--tw) * 0.12) rgba(90, 160, 255, .95); } 50% { box-shadow: 0 0 0 calc(var(--tw) * 0.04) #8cc4ff, 0 0 calc(var(--tw) * 0.22) calc(var(--tw) * 0.05) rgba(90, 160, 255, .6); } }

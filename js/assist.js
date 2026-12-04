@@ -26,6 +26,7 @@
  *   Assist.callYaku(pon や chi の配列) → その種類の鳴きで狙える役（鳴き方をまとめたもの）。
  *   Assist.callRows(view) → 鳴きの問いの答え方ごとの表（振り返り用。形は関数の上のコメント）。
  *   Assist.yakuInfo(役名) → [読み, 一言の説明]。
+ *   Assist.handState(手牌の id, 副露の数) → {shanten, waits: [待ちの種類]}（振り返りの相手の手。形だけを見る。上のコメントのとおり view の外の手を渡す唯一の関数）。
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./calc.js"));
@@ -41,6 +42,17 @@
     const c = new Array(34).fill(0);
     for (const t of ids) c[kindOf(t)]++;
     return c;
+  }
+  /**
+   * 手の形だけを見たシャンテン数と、13枚型で聴牌なら待ちの種類（振り返りの相手の手に使う。仕様書 6.11章「相手の手」）。
+   * ids: 手牌（ツモった牌を含む）、nm: 副露の数。役・フリテン・残り枚数は見ない。手に4枚ある牌も待ちに数える（game.js の waits と同じ）。
+   */
+  function handState(ids, nm) {
+    const c = countsOf(ids), shanten = MJ.shanten(c, nm), waits = [];
+    if (ids.length % 3 === 1 && shanten === 0) {
+      for (let k = 0; k < 34; k++) { c[k]++; if (MJ.shanten(c, nm) === -1) waits.push(k); c[k]--; }
+    }
+    return { shanten, waits };
   }
 
   // 「狙える役」に出す目安（Claude が置いた仮の値。仕様書 6章）。
@@ -587,5 +599,5 @@
     return rows;
   }
 
-  return { analyze, tenpaiAfter, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, evKey, yakuInfo, YAKU, CHANCE };
+  return { analyze, handState, tenpaiAfter, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, evKey, yakuInfo, YAKU, CHANCE };
 });
