@@ -67,21 +67,35 @@
   /** 副露の写し（結果と view に渡す）。added は加槓で足した牌（画面が重ねて描くのに使う）。 */
   const copyMeld = m => ({ type: m.type, tiles: m.tiles.slice(), called: m.called, from: m.from, added: m.added });
 
-  const START_SCORE = 25000;
-  const GOAL_SCORE = 30000;
+  const START_SCORE = 25000; // 持ち点の既定
+  const GOAL_SCORE = 30000; // 持ち点が既定のときの延長の目標（目標 = 持ち点 + GOAL_OVER。仕様書 3章）
+  const GOAL_OVER = GOAL_SCORE - START_SCORE;
+  const START_MIN = 1000, START_MAX = 100000, START_STEP = 1000;
   const UMA = [15, 5, -5, -15];
+  // 対局の長さ: east 東風戦・south 半荘戦・full 全荘戦（東南西北。延長なし）
+  const LENGTHS = ["east", "south", "full"];
+  const LENGTH_NAME = { east: "東風戦", south: "半荘戦", full: "全荘戦" };
+  const cleanLength = x => (LENGTHS.includes(x) ? x : "south");
+  /** 持ち点を 1,000点刻み・1,000〜100,000点にそろえる（読めなければ 25,000点）。 */
+  function cleanStart(x) {
+    const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
+    if (typeof n !== "number" || !isFinite(n)) return START_SCORE;
+    return Math.min(START_MAX, Math.max(START_MIN, Math.round(n / START_STEP) * START_STEP));
+  }
 
   class Game {
-    /** opts: {length: "east"|"south", seed, names: [4], rig: 牌操作の設定（rig.js）, chicha: 起家の席} */
+    /** opts: {length: "east"|"south"|"full", start: 持ち点, seed, names: [4], rig: 牌操作の設定（rig.js）, chicha: 起家の席} */
     constructor(opts = {}) {
-      this.length = opts.length === "east" ? "east" : "south";
+      this.length = cleanLength(opts.length);
+      this.start = cleanStart(opts.start === undefined ? START_SCORE : opts.start);
+      this.goal = this.start + GOAL_OVER;
       this.seed = opts.seed !== undefined ? opts.seed >>> 0 : (Math.random() * 4294967296) >>> 0;
       this.rng = mulberry32(this.seed);
       this.names = opts.names || ["あなた", "CPU 1", "CPU 2", "CPU 3"];
       this.rig = new Rig(opts.rig, this.rng);
-      this.scores = [START_SCORE, START_SCORE, START_SCORE, START_SCORE];
+      this.scores = [this.start, this.start, this.start, this.start];
       this.chicha = opts.chicha !== undefined ? opts.chicha : Math.floor(this.rng() * 4);
-      this.bakaze = 0; // 0=東 1=南 2=西
+      this.bakaze = 0; // 0=東 1=南 2=西 3=北
       this.kyoku = 0; // 0〜3
       this.honba = 0;
       this.kyotaku = 0;
@@ -630,16 +644,16 @@
     nextRound() {
       if (this.phase !== "roundEnd") throw new Error("局が終わっていません");
       const { renchan, honba, stopOk } = this.next;
-      const finalWind = this.length === "east" ? 0 : 1;
+      const finalWind = { east: 0, south: 1, full: 3 }[this.length];
       const top = Math.max(...this.scores);
       const allLast = this.bakaze === finalWind && this.kyoku === 3;
       const extension = this.bakaze > finalWind;
       let end = this.scores.some(s => s < 0);
       if (!end) {
-        if (extension && top >= GOAL_SCORE) end = true;
+        if (extension && top >= this.goal) end = true;
         else if (renchan) {
-          if (allLast && stopOk && this.rankOrder()[0] === this.oya && this.scores[this.oya] >= GOAL_SCORE) end = true;
-        } else if (allLast && top >= GOAL_SCORE) end = true;
+          if (allLast && stopOk && this.rankOrder()[0] === this.oya && this.scores[this.oya] >= this.goal) end = true;
+        } else if (allLast && (top >= this.goal || this.length === "full")) end = true; // 全荘は延長しない（北4局で親が流れたら終わり）
         else if (extension && this.kyoku === 3) end = true;
       }
       if (end) return this._finish();
@@ -656,7 +670,7 @@
       this.kyotaku = 0;
       this.final = {
         order, scores: this.scores.slice(),
-        points: order.map((s, i) => Math.round(((this.scores[s] - START_SCORE) / 1000 + UMA[i]) * 10) / 10),
+        points: order.map((s, i) => Math.round(((this.scores[s] - this.start) / 1000 + UMA[i]) * 10) / 10),
       };
       this.phase = "gameEnd";
       this.pending = {};
@@ -670,7 +684,7 @@
       const v = {
         seat, names: this.names, scores: this.scores.slice(), chicha: this.chicha, oya: this.oya,
         bakaze: this.bakaze, kyoku: this.kyoku, honba: this.honba, kyotaku: this.kyotaku,
-        phase: this.phase, length: this.length,
+        phase: this.phase, length: this.length, start: this.start,
         options: this.pending[seat] && !(seat in this.responses) ? this.pending[seat] : null,
         result: this.result, final: this.final,
       };
@@ -697,5 +711,5 @@
     }
   }
 
-  return { Game, kindOf, isRed, byTile, countsOf, waitsOf, mulberry32, kuikaeKinds, START_SCORE, GOAL_SCORE };
+  return { Game, kindOf, isRed, byTile, countsOf, waitsOf, mulberry32, kuikaeKinds, START_SCORE, GOAL_SCORE, LENGTHS, LENGTH_NAME, cleanLength, cleanStart };
 });

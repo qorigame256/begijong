@@ -635,6 +635,7 @@ button { font-family: inherit; color: inherit; }
 /* はじめの画面の選ぶ行（CPU の強さ） */
 .opt-row { display: flex; align-items: center; gap: 14px; }
 .opt-lab { font-family: var(--serif); font-size: 16px; letter-spacing: .15em; color: var(--gold2); }
+.num-input { width: 120px; font: inherit; font-family: var(--serif); font-size: 17px; text-align: center; padding: 6px 8px; border-radius: 8px; color: #f2ead8; background: #10231f; border: 1px solid rgba(216, 181, 106, .4); user-select: text; -webkit-user-select: text; }
 .rig .palette .tile:hover { transform: translateY(-3px); }
 .rig .palette .tile.used { cursor: default; transform: none; }
 .rig .palette .tile.used .face { filter: brightness(.45) saturate(.6); }

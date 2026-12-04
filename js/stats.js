@@ -5,7 +5,7 @@
  *   記録（store）: {v: 1, players: {名前: {rate, games, ranks: [1位〜4位の回数], points: 通算ポイント, rounds: 打った局, wins: 和了, dealins: 放銃}}}
  *   Stats.normalize(何でも) → 決まった形の記録（読めない分は捨てる）
  *   Stats.record(store, game) → {store: 新しい記録, rows: [{seat, name, before, after}]}（数えない対局なら rows は空で store はそのまま）
- *     game: {names[4], humans: 人が座っていた席, length: "east" | "south", final: game.js の final, tally: {rounds, wins[4], dealins[4]}}
+ *     game: {names[4], humans: 人が座っていた席, length: "east" | "south" | "full", final: game.js の final, tally: {rounds, wins[4], dealins[4]}}
  *   Stats.list(store, names) → 表の行（レートの高い順）。names を渡すと、その名前の人だけ。
  *   Stats.remove(store, name) → その人を消した記録。
  */
@@ -20,7 +20,7 @@
   const RANK_POINT = [30, 10, -10, -30]; // 順位の点
   const GAP_DIV = 40; // (卓の平均 − 自分) をこれで割って足す
   const GAMES_STEP = 0.002, GAMES_FLOOR = 0.2; // 対局数の補正 = max(GAMES_FLOOR, 1 − GAMES_STEP × それまでの対局数)
-  const LENGTH_RATE = { east: 1, south: 1.5 };
+  const LENGTH_RATE = { east: 1, south: 1.5, full: 2 };
   const MIN_HUMANS = 2; // 人がこの数以上座っていた対局だけ数える
   const NAME_MAX = 12;
 

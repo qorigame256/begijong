@@ -70,7 +70,7 @@
       this.list = [
         { type: "start_game", names: ["0", "1", "2", "3"] },
         {
-          type: "start_kyoku", bakaze: "ESW"[view.bakaze] || "E", dora_marker: tileStr(view.doraInd[0]),
+          type: "start_kyoku", bakaze: "ESWN"[view.bakaze] || "E", dora_marker: tileStr(view.doraInd[0]),
           kyoku: view.kyoku + 1, honba: view.honba, kyotaku, oya: toM(view, view.oya), scores: mScores, tehais,
         },
       ];

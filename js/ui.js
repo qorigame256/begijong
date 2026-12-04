@@ -55,13 +55,13 @@
         const seats = [0, 1, 2, 3].map(s => cleanAssist(Array.isArray(o.assistSeats) ? o.assistSeats[s] : null));
         if (!Array.isArray(o.assistSeats) && o.assist === false) for (const [k] of ASSIST_GROUPS) seats[0][k] = false; // 前の版の「アシストを使う」が切
         return {
-          length: o.length === "east" ? "east" : "south", rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
+          length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
           cpu: Cpu.LEVELS.includes(o.cpu) || o.cpu === "mortal" ? o.cpu : "normal", openHands: o.openHands === true,
           sound: Sound.LEVELS.includes(o.sound) ? o.sound : "all", mortal: o.mortal === true,
         };
       }
     } catch (e) { /* 読めなければ既定 */ }
-    return { length: "south", rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false };
+    return { length: "south", start: Mahjong.START_SCORE, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false };
   }
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* 保存できなくても続ける */ }
@@ -1282,7 +1282,7 @@
   function reviewListHtml() {
     if (!reviews.games.length) return '<div class="st-none">まだ記録がありません</div>';
     return `<div class="rv-list">${reviews.games.map(g => `<div class="rv-item" data-rv-open="${esc(g.id)}">
-      <span class="dt">${whenText(g.at)}</span><span class="len">${g.length === "east" ? "東風戦" : "半荘戦"}</span>
+      <span class="dt">${whenText(g.at)}</span><span class="len">${Mahjong.LENGTH_NAME[g.length] || "半荘戦"}</span>
       <span class="nm">${g.names.filter((n, s) => s !== g.seat).map(esc).join("・")}</span>
       <span class="ct">${g.scenes.length}場面</span>
       <button type="button" class="clr" data-rv-del="${esc(g.id)}">消す</button></div>`).join("")}</div>`;
@@ -1505,7 +1505,7 @@
     stopTable();
     $("#openModal").classList.add("hidden"); // 前の対局の終局で開いたままの「手牌を開ける」の窓を、「もう一度」の対局へ持ち越さない
     mode = room ? "host" : "solo";
-    const game = { length: settings.length, rig: settings.rig };
+    const game = { length: settings.length, start: settings.start, rig: settings.rig };
     if (PARAMS.has("seed")) game.seed = +PARAMS.get("seed");
     const humans = [0];
     lastRated = null; // 前の対局の増減を、この対局の終局の板に出さない
@@ -1815,6 +1815,7 @@
     for (const el of document.querySelectorAll(".host-only")) el.classList.toggle("hidden", asGuest);
     $("#guestBox").classList.toggle("hidden", !asGuest);
     for (const b of document.querySelectorAll("#lengthSeg button")) b.classList.toggle("on", b.dataset.v === settings.length);
+    if (document.activeElement !== $("#startInput")) $("#startInput").value = settings.start; // 打っている途中は書き換えない
     for (const b of document.querySelectorAll("#cpuSeg button")) b.classList.toggle("on", b.dataset.v === cpuLevel());
     $('#cpuSeg [data-v="mortal"]').classList.toggle("hidden", !mortalOk);
     for (const b of document.querySelectorAll("#openSeg button")) b.classList.toggle("on", (b.dataset.v === "open") === settings.openHands);
@@ -1904,6 +1905,12 @@
     if (!b) return;
     settings.length = b.dataset.v;
     saveSettings(); drawHome();
+  });
+  // 持ち点（仕様書 3章）。決めたとき（change）に 1,000点刻み・1,000〜100,000点へそろえて欄にも書き戻す
+  $("#startInput").addEventListener("change", e => {
+    settings.start = Mahjong.cleanStart(e.target.value === "" ? settings.start : e.target.value);
+    e.target.value = settings.start;
+    saveSettings();
   });
   $("#cpuSeg").addEventListener("click", e => {
     const b = e.target.closest("button");

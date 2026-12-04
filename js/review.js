@@ -97,7 +97,7 @@
         games.push({
           id: String(g.id), at: Number(g.at) || 0, seat: [0, 1, 2, 3].includes(g.seat) ? g.seat : scenes[0].view.seat,
           names: Array.isArray(g.names) ? g.names.map(String).slice(0, 4) : scenes[0].view.names.map(String),
-          length: g.length === "east" ? "east" : "south", scenes,
+          length: ["east", "full"].includes(g.length) ? g.length : "south", scenes,
         });
         if (games.length >= GAMES_MAX) break;
       }
