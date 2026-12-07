@@ -247,7 +247,8 @@
   }
 
   /**
-   * 打牌のヒント。自分の番なら {kind: "turn", best: 行動, discards: [{id, q}]（評価の高い順）, riichi: 立直がいちばんなら切る牌の id}、
+   * 打牌のヒント。自分の番なら {kind: "turn", best: 行動, discards: [{id, q}]（評価の高い順）, riichi: 立直がいちばんなら切る牌の id,
+   * qBest: 選べる行動でいちばん高い評価, qReach: 立直の評価（立直できなければ null）}、
    * 鳴きの問いなら {kind: "call", best: "ron"|"pon"|"chi"|"kan"|"pass", own: ポン・チーで手から出す牌の id の配列 | null}。q は Mortal の評価値（大きいほど良い）。
    */
   async function hint(cl, log, view) {
@@ -273,7 +274,8 @@
       discards.push({ id: pickId(o.discards, tileStr(id), true, view.drawn), q: q.get(a) });
     }
     discards.sort((x, y) => y.q - x.q);
-    const out = { kind: "turn", best: r.type, discards, riichi: null };
+    // qBest: 選べる行動（ツモ・カン・立直を含む）でいちばん高い評価、qReach: 立直の評価（打牌の自動チェックの差に使う。仕様書 6.11章）
+    const out = { kind: "turn", best: r.type, discards, riichi: null, qBest: q.size ? Math.max(...q.values()) : null, qReach: q.has(A.REACH) ? q.get(A.REACH) : null };
     if (r.type === "dahai") out.bestId = pickId(o.discards, r.pai, r.tsumogiri, view.drawn);
     if (r.type === "reach") {
       const r2 = await cl.react(me, list.concat([{ type: "reach", actor: me }]));

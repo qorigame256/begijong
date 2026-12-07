@@ -781,6 +781,11 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 .rv-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 10px; font-family: var(--serif); font-size: 17px; color: var(--gold2); }
 .rv-info > span { font-family: var(--sans); font-size: 13px; color: #a9b8b2; }
 .rv-dora { display: inline-flex; align-items: center; gap: 4px; }
+/* 打牌の自動チェックで拾った場面の札（仕様書 6.11章）: 金の「自動」と理由 */
+.rv-info > .rv-auto { display: inline-flex; align-items: center; gap: 7px; padding: 2px 11px 2px 3px; border-radius: 99px; background: rgba(0, 0, 0, .3); border: 1px solid rgba(216, 181, 106, .5); color: #f2ead8; }
+.rv-info > .rv-auto.mk { padding-right: 3px; }
+.rv-auto b { font-size: 11px; padding: 1px 8px; border-radius: 99px; background: linear-gradient(#f3dc98, #c99c40); color: #2a1a05; }
+.rv-auto.mk b { background: rgba(216, 181, 106, .25); color: var(--gold2); }
 .rv-dora .tile, .rv-river .tile, .rv-melds .tile { --w: 2.4; }
 .rv-board { display: grid; gap: 6px; margin-bottom: 12px; }
 .rv-seat { display: grid; grid-template-columns: 13em 1fr auto; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 9px; background: rgba(0, 0, 0, .22); }

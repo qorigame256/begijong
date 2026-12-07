@@ -114,8 +114,9 @@
   let reviews = loadReviews();
   // いまの対局の印。game: 記録中の対局（初めて印を付けたときに作る）、pending: 自分が切る番に押した（切ったら印を付ける）、
   // last: 直前に切った場面 {scene, marked}（次に自分が切る番が来るか、次の局が始まるまで印を付け外しできる）、n: 打牌の通し番号
-  // round: この局の自分の答え（{scene, marked, auto}。古い順。最後が last）。listOpen: 「…」の一覧を開いているか
-  const mark = { game: null, pending: false, last: null, n: 0, round: [], listOpen: false };
+  // round: この局の自分の答え（{scene, marked, auto, checked: 打牌の自動チェックで拾ったか}。古い順。最後が last）。listOpen: 「…」の一覧を開いているか
+  // checked: この局の打牌の自動チェックを済ませたか（局に1回。仕様書 6.11章）
+  const mark = { game: null, pending: false, last: null, n: 0, round: [], listOpen: false, checked: false };
 
   // ---------- 牌操作の設定パネル ----------
   const SEAT_LABEL = ["あなた", "下家", "対面", "上家"];
@@ -451,7 +452,7 @@
     mlog = mh = null;
     fxQ = []; liveAnims = [];
     resetAuto();
-    mark.game = mark.last = null; mark.pending = false; mark.n = 0; mark.round = []; mark.listOpen = false;
+    mark.game = mark.last = null; mark.pending = false; mark.n = 0; mark.round = []; mark.listOpen = false; mark.checked = false;
     $("#reviewModal").classList.add("hidden");
     drawAux();
     bubbles.innerHTML = "";
@@ -489,7 +490,8 @@
     if (p.round !== seenRound) {
       seenRound = p.round;
       resetAuto();
-      mark.pending = false; mark.last = null; mark.round = []; mark.listOpen = false; // 前の局の打牌には、もう印を付けない
+      autoCheck(); // 前の局の結果を受け取らずに次の局へ進んだ（つなぎ直し）ときも、前の局の打牌を見てから空にする
+      mark.pending = false; mark.last = null; mark.round = []; mark.listOpen = false; mark.checked = false; // 前の局の打牌には、もう印を付けない
       drawAux();
     }
     if (p.retry) sentAsk = -1;
@@ -536,6 +538,7 @@
       }
     }
     if (p.rvHands) fillOthers(p.rvHands);
+    if (v.phase === "roundEnd" || v.phase === "gameEnd") autoCheck(); // 終局の板の「振り返り」より先に（showFinal は下）
     // BGM: 誰かの立直が通っている間はリーチの BGM（Claude の判断 2026-11-22）。局の結果の間はそのまま、終局で止める
     if (v.phase === "gameEnd") Sound.bgm(null);
     else if (v.phase !== "roundEnd") Sound.bgm(v.riichi.some(x => x) ? "riichi" : "normal");
@@ -1001,17 +1004,43 @@
   }
   /** 直前に切った場面に印を付ける（外す）。 */
   const setMarked = on => setEntry(mark.last, on);
-  /** この局の答え l の場面に印を付ける（外す）。付けた・外したら端末に残す。 */
+  /** 場面を記録中の対局に入れる（対局が無ければ作る）。入っていれば何もしない。入れられなければ（SCENES_MAX）false。 */
+  function addScene(sc) {
+    if (!mark.game) mark.game = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), seat: ME, names: v.names.slice(), length: v.length, scenes: [] };
+    if (mark.game.scenes.includes(sc)) return true;
+    if (mark.game.scenes.length >= Review.SCENES_MAX) return false;
+    mark.game.scenes.push(sc);
+    mark.game.scenes.sort((a, b) => a.n - b.n);
+    return true;
+  }
+  /** ほかのタブで消した分を書き戻さないよう、保存先を読み直してから記録中の対局を入れる。 */
+  function saveMark() {
+    if (mark.game) { reviews = Review.put(loadReviews(), mark.game); saveReviews(); }
+  }
+  /** この局の答え l の場面に印を付ける（外す）。付けた・外したら端末に残す。自動で拾った場面は、印を外しても振り返りに残す。 */
   function setEntry(l, on) {
     if (!l || l.marked === on) return;
-    if (on) {
-      if (!mark.game) mark.game = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), seat: ME, names: v.names.slice(), length: v.length, scenes: [] };
-      if (mark.game.scenes.length >= Review.SCENES_MAX) return;
-      mark.game.scenes.push(l.scene);
-      mark.game.scenes.sort((a, b) => a.n - b.n);
-    } else if (mark.game) mark.game.scenes = mark.game.scenes.filter(s => s !== l.scene);
+    if (on) { if (!addScene(l.scene)) return; }
+    else if (mark.game && !l.checked) mark.game.scenes = mark.game.scenes.filter(s => s !== l.scene);
     l.marked = on;
-    if (mark.game) { reviews = Review.put(loadReviews(), mark.game); saveReviews(); } // ほかのタブで消した分を書き戻さないよう、保存先を読み直してから入れる
+    l.scene.marked = on;
+    saveMark();
+  }
+  /**
+   * 打牌の自動チェック（仕様書 6.11章）: この局の本人が切った打牌（立直後・補助ボタンの自動の打牌を除く）から、差のいちばん大きい1つを振り返りに入れる。
+   * 局の結果を受けたときに1回だけ（mark.checked）。「迷った」を付けた場面なら、その場面に拾った理由を足す。
+   */
+  function autoCheck() {
+    if (mark.checked) return;
+    mark.checked = true;
+    const list = mark.round.filter(l => !l.auto && l.scene.kind !== "call");
+    let p = null;
+    try { p = Review.pick(list.map(l => l.scene)); } catch (e) { console.error(e); return; }
+    const l = p && list.find(x => x.scene === p.scene);
+    if (!l || !addScene(l.scene)) return;
+    l.scene.check = p.check;
+    l.checked = true;
+    saveMark();
   }
   function onMark() {
     const st = markState();
@@ -1047,9 +1076,9 @@
       const o = Review.cleanOthers(hands[l.ask], l.scene.view.seat);
       if (!o) continue;
       l.scene.others = o;
-      if (l.marked) changed = true;
+      if (l.marked || l.checked) changed = true;
     }
-    if (changed && mark.game) { reviews = Review.put(loadReviews(), mark.game); saveReviews(); }
+    if (changed) saveMark();
   }
   /** いまの問いに補助ボタンの設定で自動で答えるなら {action, wait}。答えないなら null。 */
   function autoChoice() {
@@ -1491,9 +1520,9 @@
     const g = reviews.games.find(x => x.id === mark.game.id) || null;
     mark.game = g;
     for (const l of mark.round) {
-      if (!l.marked) continue;
+      if (!l.marked && !l.checked) continue;
       const s = g && g.scenes.find(x => x.n === l.scene.n);
-      if (s) l.scene = s; else l.marked = false;
+      if (s) l.scene = s; else l.marked = l.checked = false;
     }
     drawMark();
   }
@@ -1541,10 +1570,17 @@
     return `<div class="rv-list">${reviews.games.map(g => `<div class="rv-item" data-rv-open="${esc(g.id)}">
       <span class="dt">${whenText(g.at)}</span><span class="len">${Mahjong.LENGTH_NAME[g.length] || "半荘戦"}</span>
       <span class="nm">${g.names.filter((n, s) => s !== g.seat).map(esc).join("・")}</span>
-      <span class="ct">${g.scenes.length}場面</span>
+      <span class="ct">${g.scenes.length}場面${g.scenes.some(s => s.check) ? `（自動 ${g.scenes.filter(s => s.check).length}）` : ""}</span>
       <button type="button" class="clr" data-rv-del="${esc(g.id)}">消す</button></div>`).join("")}</div>`;
   }
   const AI_BEST = { hora: "ツモ", ankan: "カン", kakan: "カン", ryukyoku: "九種九牌" };
+  /** 打牌の自動チェックで拾った場面の札（「自動」と理由。仕様書 6.11章）。「迷った」も付けていれば並べる。拾っていなければ空。 */
+  function checkTag(sc) {
+    const c = sc.check;
+    if (!c) return "";
+    const why = c.by === "ai" ? "AI の評価と大差" : c.back ? "シャンテン戻し" : `進む牌 −${c.loss}枚`;
+    return `<span class="rv-auto"><b>自動</b>${why}</span>${sc.marked ? '<span class="rv-auto mk"><b>迷った</b></span>' : ""}`;
+  }
   function sceneHtml(sc) {
     const sv = sc.view, me = sv.seat;
     const isCall = sc.kind === "call", asked = isCall ? sv.options.tile : null; // 鳴きの場面: 鳴くかを聞かれた牌（河で光らせる）
@@ -1612,7 +1648,7 @@
       <div class="tiles">${sel.uke.map(u => `<span class="u">${kindTile(u.k)}<b>${u.left}</b></span>`).join("") || "なし"}</div></div>`;
     const aiNote = sc.aiBest && AI_BEST[sc.aiBest] ? `<div class="rv-note">AI のいちばんは「${AI_BEST[sc.aiBest]}」</div>` : "";
     return `<div class="rv-info">${roundName(sv)}${sv.honba ? ` ${sv.honba}本場` : ""}<span>この局の${sv.rivers[me].length + 1}打目</span><span>残り ${sv.liveLeft}</span>
-        <span class="rv-dora">ドラ表示 ${sv.doraInd.map(t => tile(t)).join("")}</span></div>
+        <span class="rv-dora">ドラ表示 ${sv.doraInd.map(t => tile(t)).join("")}</span>${checkTag(sc)}</div>
       <div class="rv-board">${opp}${seatLine(me, SEAT_LABEL[0])}</div>
       <div class="rv-hand">${hand}${copyHtml(sv)}</div>
       ${memo}
@@ -2089,7 +2125,7 @@
     for (const b of document.querySelectorAll("#fxSeg button")) b.classList.toggle("on", b.dataset.v === settings.winFx);
     $("#statsBtn").classList.toggle("hidden", !statsRows().length); // 記録が1人分以上あるとき
     reviews = loadReviews();
-    $("#reviewBtn").classList.toggle("hidden", !reviews.games.length); // 印を付けた対局が1つ以上あるとき
+    $("#reviewBtn").classList.toggle("hidden", !reviews.games.length); // 印を付けた・自動で拾った場面のある対局が1つ以上あるとき
     $("#homePills").classList.toggle("hidden", $("#statsBtn").classList.contains("hidden") && !reviews.games.length);
     const note = homeNote ? `<div class="room-note">${esc(homeNote)}</div>` : "";
     if (asGuest) {
