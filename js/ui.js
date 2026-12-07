@@ -29,7 +29,7 @@
   }
   const tile = (id, cls, attr, inner) => tileBy(kindOf(id), isRed(id), cls, attr, inner);
   const specTile = (spec, cls, attr) => tileBy(MJ.tileIndex(spec), MJ.isRed(spec), cls, attr);
-  const back = cls => `<div class="tile back ${cls || ""}"><div class="face"></div></div>`;
+  const back = (cls, attr) => `<div class="tile back ${cls || ""}" ${attr || ""}><div class="face"></div></div>`;
 
   // ---------- 設定（ブラウザに覚えておく） ----------
   const AS = PARAMS.has("as") ? "-" + PARAMS.get("as") : ""; // 確かめ用: 1つのブラウザで何人分も開くとき、覚える場所を人ごとに分ける
@@ -306,6 +306,114 @@
     bubbles.appendChild(el);
     setTimeout(() => el.remove(), 1200);
   }
+
+  // ---------- 演出（仕様書 6.12章。本人が見本 tools/fx-sample で選んだ案。長さ・寸法は見本と同じ） ----------
+  // 盤面は状態が変わるたびに作り直すので、一度きりの動きは、できごとを受けた時刻（fxT）からの経過で決め、描き直しても続きから動かす（dropOf と同じ考え）。
+  // 局の始まり: 手牌は親から順に、席ごとに 70ms・1枚ごとに 24ms ずらして 250ms から 0.3秒で起き上がる。ドラ表示牌は手牌が出そろってから（952ms）めくる
+  const RISE = { at: 250, seat: 70, tile: 24, dur: 300 }, RISE_END = 250 + 3 * 70 + 14 * 24 + 300, DORA_FLIP = 952, FLIP_MS = 330;
+  const DRAW_MS = 150, STICK_MS = 800, OYA_MS = 1750; // ツモ牌が入る・立直棒が溝へ（光るまで）・親の札が光る長さ
+  const STICK_AFTER_BAND = 550; // 立直の帯が出てから棒が滑り始めるまで（見本の場面1の C）
+  const fxT = new Map();
+  /** できごとの時刻を覚える。later ミリ秒あとに始める動きは、その分だけ先の時刻にする */
+  function fxMark(key, later) {
+    const now = performance.now();
+    if (fxT.size > 60) for (const [k, t] of fxT) if (now - t > 5000) fxT.delete(k);
+    fxT.set(key, now + Math.max(0, later || 0));
+  }
+  const fxAge = key => (fxT.has(key) ? performance.now() - fxT.get(key) : Infinity);
+  const faStyle = age => `--fa:${-Math.round(age)}ms`; // style.css の --fa（動きの遅れ）。経過が負ならまだ始まっていない
+  /** 盤面の上の層（#bubbles）に足して、ms ミリ秒で消す（描き直しで消えない） */
+  function fxLayer(html, ms) {
+    bubbles.insertAdjacentHTML("beforeend", html);
+    const el = bubbles.lastElementChild;
+    setTimeout(() => el.remove(), ms);
+  }
+  const CALL_FX = { chi: "chi", pon: "pon", minkan: "kan", ankan: "kan", kakan: "kan" };
+  /** 発声の色の札（ポン青・チー緑・カン紫・ロン赤・ツモ金。和了は 1.3倍） */
+  function callFx(seat, text, kind, win) {
+    fxLayer(`<div class="callfx p${posOf(seat)} cf-${kind} ${win ? "win" : ""}"><i class="bst"></i><i class="pl"></i><b>${text}</b></div>`, 1300);
+  }
+  /** 手牌の i 枚目の動き（局の始まりに起き上がる・ツモ牌が上から入る）。[足すクラス, 足す属性] */
+  function handFx(seat, i, drawn) {
+    const age = fxAge(`start:${pkt.round}`);
+    if (age < RISE_END) return [" rise", `style="${faStyle(age - (RISE.at + ((seat - v.oya + 4) % 4) * RISE.seat + i * RISE.tile))}"`];
+    const d = drawn ? fxAge(`draw:${pkt.round}:${seat}`) : Infinity;
+    return d < DRAW_MS ? [" drawin", `style="${faStyle(d)}"`] : ["", ""];
+  }
+  // 位置の差から決める動き（切ったあとに手牌が横に滑る・鳴いた牌が河から副露へ滑る）は Web Animations で付け、描き直したら新しい牌に続きから付け直す。
+  // fxQ は receive が積むその packet のできごと、liveAnims は動いている途中のもの {find: 牌を探す関数, frames, ms, easing, at: 始めた時刻}
+  let fxQ = [], liveAnims = [];
+  function addLive(find, frames, ms, easing) { liveAnims.push({ find, frames, ms, easing, at: performance.now() }); }
+  function replayLive() {
+    const now = performance.now();
+    liveAnims = liveAnims.filter(a => now - a.at < a.ms);
+    for (const a of liveAnims) {
+      const el = a.find();
+      if (!el) continue;
+      el.animate(a.frames, { duration: a.ms, easing: a.easing, fill: "backwards" }).currentTime = now - a.at;
+    }
+  }
+  /** 画面の上の移動量（px）を、el の向き（席ごとに回してある・縦持ちのスマホは body ごと回してある）での translate の量へ直す。el を少し動かして測る */
+  function toLocal(el, dx, dy) {
+    const r0 = el.getBoundingClientRect();
+    el.style.translate = "100px 0px";
+    const rx = el.getBoundingClientRect();
+    el.style.translate = "0px 100px";
+    const ry = el.getBoundingClientRect();
+    el.style.translate = "";
+    const a = (rx.left - r0.left) / 100, b = (rx.top - r0.top) / 100, c = (ry.left - r0.left) / 100, d = (ry.top - r0.top) / 100, det = a * d - b * c;
+    return Math.abs(det) < 1e-6 ? null : [(d * dx - c * dy) / det, (-b * dx + a * dy) / det];
+  }
+  const midOf = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  /** 描き直す前に、動かす元の位置を測る（自分の手牌の牌の位置・鳴かれる捨て牌の位置） */
+  function fxBefore() {
+    const b = { hand: null, src: new Map() };
+    for (const q of fxQ) {
+      if (q.t === "sort" && !b.hand) b.hand = new Map([...board.querySelectorAll(".pos0 .hand .tile[data-id]")].map(t => [t.dataset.id, t.offsetLeft]));
+      if (q.t === "call" && q.from !== q.seat && q.prev) {
+        // 前の盤面の、鳴かれた人の河の最後の牌が、鳴かれた牌のときだけ（同じ packet で切って鳴かれたときは、前の盤面にその牌が無い）
+        const rv = q.prev.rivers[q.from], e = rv && rv[rv.length - 1], m = v.melds[q.seat][v.melds[q.seat].length - 1];
+        const el = [...board.querySelectorAll(`.seat.pos${posOf(q.from)} .river .tile`)].pop();
+        if (e && !e.called && m && e.id === m.called && el) b.src.set(q, midOf(el));
+      }
+    }
+    return b;
+  }
+  /** 描き直したあとで、位置の差から動きを付ける（見本の場面7の B: 0.16秒・0.2秒） */
+  function fxAfter(b) {
+    const u = $("#table").offsetWidth / 100;
+    for (const q of fxQ) {
+      if (q.t === "sort" && b.hand) {
+        for (const t of board.querySelectorAll(".pos0 .hand .tile[data-id]")) {
+          const id = t.dataset.id, d = b.hand.has(id) ? b.hand.get(id) - t.offsetLeft : 0;
+          if (Math.abs(d) < 0.5) continue;
+          addLive(() => board.querySelector(`.pos0 .hand .tile[data-id="${id}"]`), [{ translate: `${d}px 0px` }, { translate: "0px 0px" }], 160, "cubic-bezier(.2,.8,.3,1)");
+        }
+      }
+      if (q.t !== "call") continue;
+      const pos = posOf(q.seat), melds = v.melds[q.seat];
+      let idx = melds.length - 1;
+      if (q.type === "kakan" && q.prev) idx = melds.findIndex((m, i) => m.type === "kakan" && q.prev.melds[q.seat][i] && q.prev.melds[q.seat][i].type !== "kakan");
+      if (idx < 0) continue;
+      const meldEl = () => { const ms = board.querySelector(`.seat.pos${pos} .melds`); return ms ? ms.children[idx] : null; };
+      const inFrames = [{ translate: `${-7 * u}px 0px`, opacity: 0 }, { translate: "0px 0px", opacity: 1 }];
+      const me = meldEl();
+      if (!me) continue;
+      if (q.type === "kakan") { addLive(() => { const m = meldEl(); return m && m.querySelector(".stack .tile"); }, inFrames, 200, "ease-out"); continue; }
+      const others = q.type === "ankan" ? [...me.querySelectorAll(":scope > .tile")] : [...me.querySelectorAll(":scope > .tile:not(.side)")];
+      others.forEach((_, k) => addLive(() => {
+        const m = meldEl();
+        return m && (q.type === "ankan" ? m.querySelectorAll(":scope > .tile") : m.querySelectorAll(":scope > .tile:not(.side)"))[k];
+      }, inFrames, 200, "ease-out"));
+      const side = me.querySelector(":scope > .tile.side"), src = b.src.get(q);
+      if (!side) continue;
+      if (!src) { addLive(() => { const m = meldEl(); return m && m.querySelector(":scope > .tile.side"); }, inFrames, 200, "ease-out"); continue; }
+      const [tx, ty] = midOf(side), l = toLocal(side, src[0] - tx, src[1] - ty);
+      if (l) addLive(() => { const m = meldEl(); return m && m.querySelector(":scope > .tile.side"); }, [{ translate: `${l[0]}px ${l[1]}px` }, { translate: "0px 0px" }], 200, "cubic-bezier(.3,.7,.3,1)");
+    }
+    fxQ = [];
+  }
+
   function ryukyokuName(r) {
     if (r.reason === "exhaustive") return r.nagashi.length ? "流し満貫" : "流局";
     return { kyushu: "九種九牌", suufon: "四風連打", suukan: "四槓散了", suucha: "四家立直" }[r.reason];
@@ -341,6 +449,7 @@
     asst = callAsst = null; hoverId = hoverKind = focusWait = null;
     stopEv();
     mlog = mh = null;
+    fxQ = []; liveAnims = [];
     resetAuto();
     mark.game = mark.last = null; mark.pending = false; mark.n = 0; mark.round = []; mark.listOpen = false;
     $("#reviewModal").classList.add("hidden");
@@ -394,20 +503,34 @@
     let ended = false;
     for (const e of p.events) {
       if (e.t === "start") {
-        bubble(-1, roundName(e) + (e.honba ? ` ${e.honba}本場` : ""), "round");
+        // 局の名前の帯が滑り込み、手牌が起き上がる（仕様書 6.12章 6。handFx・centerHtml・seatHtml が start の時刻を見る）
+        fxLayer(`<div class="roundband"><b>${roundName(e) + (e.honba ? ` ${e.honba}本場` : "")}</b></div>`, 1500);
+        fxMark(`start:${p.round}`);
         Sound.se("start");
-      } else if (e.t === "call") { bubble(e.seat, CALL[e.type]); Sound.se("call"); }
+      } else if (e.t === "call") {
+        callFx(e.seat, CALL[e.type], CALL_FX[e.type]);
+        fxQ.push({ t: "call", seat: e.seat, type: e.type, from: e.from, prev });
+        if (e.seat === ME) fxQ.push({ t: "sort" });
+        Sound.se("call");
+      } else if (e.t === "draw") fxMark(`draw:${p.round}:${e.seat}`);
+      else if (e.t === "riichi") {
+        // 棒は立直が通ったときに出す（いまのまま）。帯と同時に通ったとき（ロンできる人がいない）は、見本と同じく帯が出て 0.55秒後に滑らせる
+        const band = fxT.get(`rband:${p.round}:${e.seat}`);
+        fxMark(`stick:${p.round}:${e.seat}`, band === undefined ? 0 : band + STICK_AFTER_BAND - performance.now());
+      }
+      else if (e.t === "dora") fxMark(`dora:${p.round}:${e.id}`);
       else if (e.t === "discard") {
         Sound.se("discard");
+        if (e.seat === ME) fxQ.push({ t: "sort" });
         // 立直後で選ぶことの無い番は、進行役が問いを出さずにツモ切りする（table.js の _auto）。その番も「自動で切り」として一覧に入れる（仕様書 6.11章）
         if (e.seat === ME && e.tsumogiri && prev && prev.seat === ME && prev.turn === ME && !prev.options && prev.drawn === e.id && prev.riichi[ME]) {
           const o = { kind: "turn", discards: [e.id], riichi: [], tsumo: false, ankan: [], kakan: [], kyushu: false };
           noteAnswer({ type: "discard", id: e.id }, true, Object.assign({}, prev, { options: o }), prevAsk);
         }
-        if (e.riichi) { bubble(e.seat, "リーチ"); Sound.se("riichi"); }
+        if (e.riichi) { fxLayer(`<div class="rband p${posOf(e.seat)}"><b>リーチ</b></div>`, 1300); fxMark(`rband:${p.round}:${e.seat}`); Sound.se("riichi"); }
       } else if (e.t === "roundEnd" && v.result) {
         ended = true;
-        if (v.result.type === "win") for (const w of v.result.wins) bubble(w.seat, w.tsumo ? "ツモ" : "ロン", "win");
+        if (v.result.type === "win") for (const w of v.result.wins) callFx(w.seat, w.tsumo ? "ツモ" : "ロン", w.tsumo ? "tsumo" : "ron", true);
         else bubble(-1, ryukyokuName(v.result), "round");
         Sound.se(v.result.type === "win" ? "win" : "ryukyoku");
       }
@@ -433,7 +556,7 @@
 
   // ---------- 盤面を描く ----------
   function render() {
-    if (!v || !v.hand) { board.innerHTML = '<div class="felt"></div>'; return; }
+    if (!v || !v.hand) { board.innerHTML = '<div class="felt"></div>'; fxQ = []; return; }
     // マウスが乗っていた手牌が無くなっていたら（切った・鳴いた）、乗っていない扱いに戻す
     if (hoverId !== null && !v.hand.includes(hoverId) && v.drawn !== hoverId) hoverId = hoverKind = null;
     const dora = v.doraInd.map(t => MJ.doraOf(kindOf(t)));
@@ -442,14 +565,22 @@
     h += `<div class="assist">${assistInner()}</div>` + callNoteHtml() + actionsHtml();
     // くり返す動き（ドラの光など）を、作り直しても続きから動かす（style.css の --sync）
     board.style.setProperty("--sync", `${-Math.round(performance.now())}ms`);
+    const fxb = fxQ.length ? fxBefore() : null;
     board.innerHTML = h;
+    if (fxb) fxAfter(fxb);
+    replayLive();
     applySame();
     $("#rigBadge").classList.toggle("hidden", !pkt.rigShown);
     drawMark();
   }
   function centerHtml() {
     const doraTiles = [];
-    for (let i = 0; i < 5; i++) doraTiles.push(i < v.doraInd.length ? tile(v.doraInd[i]) : back());
+    for (let i = 0; i < 5; i++) {
+      if (i >= v.doraInd.length) { doraTiles.push(back()); continue; }
+      // めくる（仕様書 6.12章: 局の始まりは手牌が出そろってから・カンドラはめくったとき）。始まる前は伏せた面を被せておく（style.css の .flip）
+      const id = v.doraInd[i], age = i === 0 ? fxAge(`start:${pkt.round}`) - DORA_FLIP : fxAge(`dora:${pkt.round}:${id}`);
+      doraTiles.push(age < FLIP_MS ? tile(id, "flip", `style="${faStyle(age)}"`) : tile(id));
+    }
     return `<div class="center"><div class="core">
       <div class="round">${roundName(v)}</div>
       <div class="sub">${v.honba}本場　供託 ${v.kyotaku}</div>
@@ -466,19 +597,29 @@
     const t = now - dropAt;
     return t < 300 ? `style="--drop:${-Math.round(t)}ms"` : "";
   }
+  // ロンの和了牌が放銃した人の河の最後にあるか（槍槓の牌は河に無い）
+  function ronInRiver(w) {
+    if (w.tsumo || w.from === null || w.from === undefined) return false;
+    const rv = v.rivers[w.from], e = rv[rv.length - 1];
+    return !!e && !e.called && e.id === w.tile;
+  }
   function riverHtml(seat, dora) {
     const rv = v.rivers[seat], cells = [];
     let side = false;
     // 鳴き（ポン・チー・カン・ロン）を聞かれている間、その捨て牌を強調する（仕様書 6章⑭。槍槓の牌は河に無い）
     const o = asking() && v.options.kind === "call" && !v.options.chankan && v.options.from === seat ? v.options : null;
+    // 局の結果の間、ロンされた牌に和了牌の演出をかける（ダブロンでも牌は1枚なので1つ）
+    const ron = v.phase === "roundEnd" && v.result && v.result.type === "win" ? v.result.wins.find(w => w.from === seat && ronInRiver(w)) : null;
+    const fx = settings.winFx;
     rv.forEach((e, i) => {
       if (e.riichi) side = true; // 宣言牌が鳴かれたら、次の牌を横にする
       if (e.called) return;
       const last = v.last && v.last.type === "discard" && v.last.seat === seat && i === rv.length - 1 && v.phase !== "roundEnd";
       const ask = !!o && e.id === o.tile && i === rv.length - 1;
+      const win = !!ron && i === rv.length - 1;
       const drop = last ? dropOf(seat, rv.length) : "";
-      cells.push(tile(e.id, (side ? "side " : "") + (last ? "last " : "") + (drop ? "drop " : "") + (ask ? "ask " : "") + (e.tsumogiri ? "tg " : "") + (isDora(e.id, dora) ? "dora" : ""),
-        drop, ask ? '<i class="ask-mk"></i>' : ""));
+      cells.push(tile(e.id, (side ? "side " : "") + (last ? "last " : "") + (drop ? "drop " : "") + (ask ? "ask " : "") + (win ? `win ${fx} ` : "") + (e.tsumogiri ? "tg " : "") + (isDora(e.id, dora) ? "dora" : ""),
+        win ? fxStyle(`${pkt.round}:r${seat}`) : drop, (ask ? '<i class="ask-mk"></i>' : "") + (win ? fxHtml(fx) : "")));
       side = false;
     });
     const rows = [cells.slice(0, 6), cells.slice(6, 12), cells.slice(12)];
@@ -514,12 +655,13 @@
   }
   function seatHtml(seat, pos, dora) {
     let hand;
-    // 和了った人の手は、局の結果の間、卓の上で開けて和了牌に演出をかける（雀魂の形。和了牌は手の右に離して置く）
+    // 和了った人の手は、局の結果の間、卓の上で開けて和了牌に演出をかける。ツモの和了牌は手の右に離して置く。
+    // ロンの和了牌は河に置いたまま、河の牌に演出をかける（riverHtml。本人の注文 2026-12-07）。槍槓の牌は河に無いので手の右に置く
     const won = v.phase === "roundEnd" && v.result && v.result.type === "win" ? v.result.wins.find(w => w.seat === seat) : null;
     if (won) {
       const fx = settings.winFx, cls = id => (isDora(id, dora) ? "dora" : "");
       hand = won.hand.map(id => tile(id, cls(id))).join("") +
-        tile(won.tile, `drawn win ${fx} ${cls(won.tile)}`, fxStyle(`${pkt.round}:${seat}`), fxHtml(fx));
+        (ronInRiver(won) ? "" : tile(won.tile, `drawn win ${fx} ${cls(won.tile)}`, fxStyle(`${pkt.round}:${seat}`), fxHtml(fx)));
     } else if (pos === 0) {
       const o = canInput() && v.options.kind === "turn" ? v.options : null;
       const can = o ? new Set(uiMode === "riichi" ? o.riichi : uiMode === "choose" ? [] : o.discards) : null;
@@ -544,16 +686,18 @@
         return (lv ? `<i class="def ${DEF_CLS[lv]}">${DEF_LABEL[lv]}</i>` : "") + (isTop(id) ? '<i class="ev-mk"></i>' : "") +
           (r ? `<i class="m-mk r${r}">${r}</i>` : "");
       };
-      hand = v.hand.map(id => tile(id, cls(id), `data-id="${id}"`, marks(id))).join("");
-      if (v.drawn !== null) hand += tile(v.drawn, "drawn " + cls(v.drawn), `data-id="${v.drawn}"`, marks(v.drawn));
+      const one = (id, i, drawn) => { const [fc, fs] = handFx(seat, i, drawn); return tile(id, (drawn ? "drawn " : "") + cls(id) + fc, `data-id="${id}" ${fs}`, marks(id)); };
+      hand = v.hand.map((id, i) => one(id, i, false)).join("");
+      if (v.drawn !== null) hand += one(v.drawn, v.hand.length, true);
     } else if (pkt.open && pkt.open[seat]) { // 手牌を開けている（仕様書 6.7章）
       const o = pkt.open[seat];
-      const cls = id => (isDora(id, dora) ? "dora" : "");
-      hand = o.hand.map(id => tile(id, cls(id))).join("") + (o.drawn !== null ? tile(o.drawn, "drawn " + cls(o.drawn)) : "");
+      const one = (id, i, drawn) => { const [fc, fs] = handFx(seat, i, drawn); return tile(id, (drawn ? "drawn " : "") + (isDora(id, dora) ? "dora" : "") + fc, fs); };
+      hand = o.hand.map((id, i) => one(id, i, false)).join("") + (o.drawn !== null ? one(o.drawn, o.hand.length, true) : "");
     } else {
       const n = v.handCounts[seat];
       const hasDraw = v.turn === seat && v.hasDrawn && n % 3 === 2;
-      hand = back().repeat(n - (hasDraw ? 1 : 0)) + (hasDraw ? back("drawn") : "");
+      const one = (i, drawn) => { const [fc, fs] = handFx(seat, i, drawn); return back((drawn ? "drawn" : "") + fc, fs); };
+      hand = Array.from({ length: n - (hasDraw ? 1 : 0) }, (_, i) => one(i, false)).join("") + (hasDraw ? one(n - 1, true) : "");
     }
     const wind = WIND[(seat - v.oya + 4) % 4];
     const turn = v.phase === "turn" && v.turn === seat;
@@ -562,10 +706,14 @@
     const score = showDiff && pos !== 0
       ? `<span class="score diff ${d > 0 ? "plus" : d < 0 ? "minus" : ""}">${d > 0 ? "+" + d : d < 0 ? d : "±0"}</span>`
       : `<span class="score">${v.scores[seat]}</span>`;
+    // 局の始まりに親の札が光る・立直が通ったら棒が溝へ滑って置かれ、着いたとき溝が光る（仕様書 6.12章 6・1）
+    const sa = fxAge(`start:${pkt.round}`), oyaFx = seat === v.oya && sa < OYA_MS ? ` oyafx" style="${faStyle(sa)}` : "";
+    const ka = fxAge(`stick:${pkt.round}:${seat}`);
+    const stick = !v.riichi[seat] ? "" : ka < STICK_MS ? `<div class="stick fly" style="${faStyle(ka)}"></div><i class="slotflash" style="${faStyle(ka)}"></i>` : '<div class="stick"></div>';
     return `<div class="seat pos${pos}">
       ${riverHtml(seat, dora)}
-      <div class="plate ${seat === v.oya ? "oya" : ""} ${turn ? "turn" : ""}"><span class="wind">${wind}</span>${score}</div>
-      <div class="stick-slot"></div>${v.riichi[seat] ? '<div class="stick"></div>' : ""}
+      <div class="plate ${seat === v.oya ? "oya" : ""} ${turn ? "turn" : ""}${oyaFx}"><span class="wind">${wind}</span>${score}</div>
+      <div class="stick-slot"></div>${stick}
       <div class="hand">${hand}</div>
       <div class="melds">${v.melds[seat].map(m => meldHtml(m, seat)).join("")}</div>
       ${pos !== 0 && mode !== "solo" ? `<div class="pname"><span>${esc(v.names[seat])}</span></div>` : ""}
@@ -1144,15 +1292,40 @@
   const pointsText = w => [String(MJ.payment(w.base, w.oya, w.tsumo).total), "点"];
   function scoresHtml(res, tags) {
     const cells = [0, 1, 2, 3].map(pos => {
-      const s = (ME + pos) % 4, d = Number(res.deltas[s]); // 参加者には部屋主から届いた値なので、数として出す（文字を HTML として読ませない）
-      return `<div class="cell">
+      const s = (ME + pos) % 4, d = Number(res.deltas[s]), to = Number(res.after[s]); // 参加者には部屋主から届いた値なので、数として出す（文字を HTML として読ませない）
+      // 局の前の点数から数え上げる（countScores）。数え始めるまでは前の点数を出す
+      return `<div class="cell" data-from="${to - d}" data-to="${to}">
         <div class="name">${WIND[(s - v.oya + 4) % 4]}　${esc(v.names[s])}</div>
-        <div class="val">${Number(res.after[s])}</div>
+        <div class="val">${to - d}</div>
         <div class="delta ${d > 0 ? "plus" : d < 0 ? "minus" : ""}">${d > 0 ? "+" + d : d < 0 ? d : ""}</div>
         ${tags ? `<div class="tag">${tags[s] || ""}</div>` : ""}
       </div>`;
     });
     return `<div class="scores">${cells.join("")}</div>`;
+  }
+  /**
+   * 結果の板の点数の表を、局の前の点数から変わったあとの点数へ数え上げる（仕様書 6.12章 4。見本の場面4の B）。
+   * delay ミリ秒後から 0.8秒、終わりへ向けてゆっくり、100点単位で動く。動く間（と終わって 0.1秒）、増える席は緑・減る席は赤。
+   * 板を押して残りを一度に出したら（.skip）、すぐ終わりの値にする。
+   */
+  function countScores(delay) {
+    const card = overlay.querySelector(".card");
+    if (!card) return;
+    const cells = [...card.querySelectorAll(".scores .cell[data-to]")].filter(c => c.dataset.from !== c.dataset.to);
+    const t0 = performance.now() + delay, dur = speed(800), tail = dur + speed(100);
+    const step = () => {
+      if (!card.isConnected) return;
+      const t = card.classList.contains("skip") ? Infinity : performance.now() - t0;
+      const p = Math.max(0, Math.min(1, t / dur)), e = 1 - Math.pow(1 - p, 3);
+      for (const c of cells) {
+        const from = Number(c.dataset.from), to = Number(c.dataset.to), on = t >= 0 && t < tail;
+        c.querySelector(".val").textContent = p >= 1 ? to : Math.round((from + (to - from) * e) / 100) * 100;
+        c.classList.toggle("up", on && to > from);
+        c.classList.toggle("down", on && to < from);
+      }
+      if (t < tail) requestAnimationFrame(step);
+    };
+    step();
   }
   // 結果の板で役を1つずつ出す（本人の注文 2026-12-04。雀魂の形）。時刻は板が出てからの秒。style.css の .rv が --d だけ待って出す
   const REVEAL = { first: 0.5, step: 0.45, total: 0.55, scores: 0.6 };
@@ -1179,7 +1352,7 @@
         ${w.tsumo ? "" : `<span class="from">← ${esc(v.names[w.from])}</span>`}</div>
       <div class="res-hand">
         <div class="grp">${w.hand.map(t => tile(t)).join("")}</div>
-        <div class="grp">${tile(w.tile, `win ${settings.winFx}`, "", fxHtml(settings.winFx))}</div>
+        <div class="grp">${tile(w.tile)}</div>
         ${w.melds.map(m => meldHtml(m, w.seat, "grp")).join("")}
       </div>
       <div class="res-dora"><span>ドラ</span><div class="grp">${res.doraInd.map(t => tile(t)).join("")}</div>
@@ -1191,7 +1364,7 @@
   }
   function showResult(round) {
     const res = v.result;
-    let body;
+    let body, scoresAt = 0;
     stopReveal();
     if (res.type === "win") {
       let t = 0;
@@ -1203,7 +1376,7 @@
         revealTimers.push(setTimeout(() => Sound.se(w.yakuman || w.base >= 2000 ? "totalBig" : "total"), speed(plan.total * 1000)));
         return winHtml(w, res, plan);
       });
-      const scoresAt = t - REVEAL.step + REVEAL.scores;
+      scoresAt = t - REVEAL.step + REVEAL.scores;
       body = parts.join("") + scoresHtml(res).replace('class="scores"', `class="scores rv" style="--d:${sec(scoresAt)}"`);
       revealTimers.push(setTimeout(() => { revealTimers = []; }, speed((scoresAt + 0.4) * 1000))); // 出し終えたら、板を押しても飛ばさない
     } else {
@@ -1220,10 +1393,14 @@
     // 「迷った」: 局が終わる前に切った牌（放銃した牌など）に、板が出たあとでも印を付けられる（仕様書 6.11章）
     const mk = mark.last ? `<button type="button" class="bigbtn small ghost mark-res ${mark.last.marked ? "on" : ""}" data-mark>迷った</button>` : "";
     modal(`<div class="card">${body}<div class="card-foot">${mk}<button type="button" class="bigbtn small" data-close="next">次へ</button></div></div>`);
+    // 点数の表が出てから 0.4秒で数え始める（流局の板は表がはじめから出ているので 0.4秒）
+    countScores(res.type === "win" ? speed((scoresAt + 0.4) * 1000) : speed(400));
   }
   function showFinal() {
     const f = v.final;
-    const lines = f.order.map((s, i) => `<div class="line ${s === ME ? "me" : ""}" data-seat="${Number(s)}">
+    // 順位の行を 4位 → 1位の順に 0.45秒おきに出し、1位の前だけ 0.3秒溜める（仕様書 6.12章 5。見本の場面5の B）
+    const lineAt = i => sec((350 + (3 - i) * 450 + (i === 0 ? 300 : 0)) / 1000);
+    const lines = f.order.map((s, i) => `<div class="line linein ${s === ME ? "me" : ""}" style="--d:${lineAt(i)}" data-seat="${Number(s)}">
       <span class="no">${i + 1}位</span><span class="nm">${esc(v.names[s])}<span class="rt"></span></span>
       <span class="sc">${Number(f.scores[s])}</span><span class="pt">${f.points[i] > 0 ? "+" : ""}${Number(f.points[i]).toFixed(1)}</span></div>`).join(""); // 参加者には部屋主から届いた値なので、数として出す（文字を HTML として読ませない）
     const my = session;

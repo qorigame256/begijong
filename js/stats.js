@@ -15,7 +15,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  // レートの数値（Claude が置いた仮の値。天鳳のレートに似た形。仕様書 6.6章）
+  // レートの数値（Claude が置いた値。2026-12-07 に本人が確定。天鳳のレートに似た形。仕様書 6.6章）
   const START = 1500; // 初めのレート。CPU の席もこの値とみなす
   const RANK_POINT = [30, 10, -10, -30]; // 順位の点
   const GAP_DIV = 40; // (卓の平均 − 自分) をこれで割って足す

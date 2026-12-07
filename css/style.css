@@ -937,3 +937,161 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 @keyframes fxFaceSakura { from { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffc6dd, 0 0 calc(var(--tw) * 0.35) calc(var(--tw) * 0.1) rgba(255, 130, 180, .85); } to { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffc6dd, 0 0 calc(var(--tw) * 0.2) calc(var(--tw) * 0.04) rgba(255, 130, 180, .55); } }
 @keyframes fxFaceFlame { from { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffb347, 0 0 calc(var(--tw) * 0.4) calc(var(--tw) * 0.12) rgba(255, 110, 30, .9); } to { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #ffb347, 0 0 calc(var(--tw) * 0.25) calc(var(--tw) * 0.06) rgba(255, 110, 30, .6); } }
 @keyframes fxFaceThunder { 0% { box-shadow: 0 0 0 calc(var(--tw) * 0.05) #bfe0ff, 0 0 calc(var(--tw) * 0.4) calc(var(--tw) * 0.12) rgba(90, 160, 255, .95); } 50% { box-shadow: 0 0 0 calc(var(--tw) * 0.04) #8cc4ff, 0 0 calc(var(--tw) * 0.22) calc(var(--tw) * 0.05) rgba(90, 160, 255, .6); } }
+
+/* ---------- 演出（仕様書 6.12章。本人が見本 tools/fx-sample で選んだ案。見た目・長さは見本の x- のクラスと同じ） ----------
+   盤面（#board）の上の一度きりの動きは、ui.js ができごとを受けた時刻からの経過を負の値で --fa（遅れ）に入れる（描き直しても続きから動かす。.drop と同じ考え）。
+   手牌の牌の動きは transform でなく translate・scale で書く（触れた牌が浮く .sel・:hover の transform を上書きしないように）。
+   動き終わったあとに形を残さないよう、手牌・河の牌は fill を backwards にする（both にすると、終わったあとも translate: 0 が残る） */
+/* 1 立直: 宣言した人の前を「リーチ」の帯が横切る（#bubbles に足す）。立直が通ったら、棒が手前から溝へ滑って置かれ、溝が光る */
+.rband { position: absolute; left: 50%; top: 50%; width: calc(var(--u) * 100); height: calc(var(--u) * 12); transform: translate(-50%, -50%); pointer-events: none; }
+.rband.p0 { top: 79%; }
+.rband.p2 { top: 21%; }
+.rband.p1 { left: 75%; width: calc(var(--u) * 50); }
+.rband.p3 { left: 25%; width: calc(var(--u) * 50); }
+.rband::before {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, rgba(120, 30, 0, 0), rgba(140, 40, 0, .95) 14%, rgba(226, 110, 22, .97) 50%, rgba(140, 40, 0, .95) 86%, rgba(120, 30, 0, 0));
+  animation: rbandIn 1.2s both;
+}
+@keyframes rbandIn {
+  0% { clip-path: polygon(5% 0, 5% 0, 0 100%, 0 100%); }
+  16% { clip-path: polygon(5% 0, 100% 0, 95% 100%, 0 100%); }
+  76% { clip-path: polygon(5% 0, 100% 0, 95% 100%, 0 100%); opacity: 1; }
+  100% { clip-path: polygon(100% 0, 100% 0, 95% 100%, 95% 100%); opacity: .2; }
+}
+.rband b {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-family: var(--serif); font-weight: 900; font-size: calc(var(--u) * 8.5); letter-spacing: .18em; text-indent: .18em; color: #fff;
+  text-shadow: 0 0 calc(var(--u) * 1.2) #ffcf6a, 0 calc(var(--u) * .4) 0 #5a1a00;
+  animation: rbandText 1.2s both;
+}
+@keyframes rbandText {
+  0% { opacity: 0; transform: translateX(calc(var(--u) * -16)) skewX(-14deg); }
+  16% { opacity: 1; transform: translateX(calc(var(--u) * 1.2)) skewX(0deg); }
+  24% { transform: none; }
+  76% { opacity: 1; transform: translateX(calc(var(--u) * -.8)); }
+  100% { opacity: 0; transform: translateX(calc(var(--u) * 12)); }
+}
+.stick.fly { animation: stickFly .36s cubic-bezier(.2, .8, .25, 1) both; animation-delay: var(--fa, 0s); }
+@keyframes stickFly {
+  from { transform: translateY(calc(var(--u) * 30)) scale(1.5); opacity: 0; box-shadow: 0 0 calc(var(--u) * 3) calc(var(--u) * 1) rgba(255, 220, 140, .95); }
+  25% { opacity: 1; }
+  82% { transform: translateY(calc(var(--u) * -.5)) scale(1.04); box-shadow: 0 0 calc(var(--u) * 2) calc(var(--u) * .6) rgba(255, 220, 140, .9); }
+  to { transform: none; opacity: 1; }
+}
+.slotflash {
+  position: absolute; left: calc(var(--u) * 41.5); width: calc(var(--u) * 17); top: calc(var(--u) * 61.85); height: calc(var(--u) * 1.65);
+  border-radius: 99px; pointer-events: none; background: rgba(255, 240, 200, .6);
+  box-shadow: 0 0 calc(var(--u) * 2.4) calc(var(--u) * .8) rgba(255, 214, 120, .95);
+  opacity: 0; animation: slotFlash .5s ease-out forwards; animation-delay: calc(var(--fa, 0s) + .28s); /* 棒が着いたとき（0.28秒後）に光る */
+}
+@keyframes slotFlash { from { opacity: 1; transform: scaleX(1.25) scaleY(2.4); } to { opacity: 0; transform: none; } }
+
+/* 2 発声: ポン・チー・カン・ロン・ツモの字を、種類ごとの色の札が走って字が叩きつく（#bubbles に足す）。ロン・ツモは 1.3倍 */
+.cf-pon { --c1: #3f9dff; --c2: #cfe6ff; --c3: #062a5a; --cd: #0d3f86; }
+.cf-chi { --c1: #35c97c; --c2: #cdf7dd; --c3: #063a1f; --cd: #0d6b3c; }
+.cf-kan { --c1: #a878ff; --c2: #e8dcff; --c3: #2b0f5e; --cd: #4a22a0; }
+.cf-ron { --c1: #ff4a3a; --c2: #ffd9b0; --c3: #5a0b12; --cd: #a51c2b; }
+.cf-tsumo { --c1: #ffc23a; --c2: #fff2c4; --c3: #5a3600; --cd: #b8720f; }
+.callfx { position: absolute; width: 0; height: 0; pointer-events: none; --s: 1; }
+.callfx.p0 { left: 50%; top: 79%; }
+.callfx.p1 { left: 79%; top: 50%; }
+.callfx.p2 { left: 50%; top: 21%; }
+.callfx.p3 { left: 21%; top: 50%; }
+.callfx.win { --s: 1.3; }
+.callfx .pl {
+  position: absolute; left: calc(var(--u) * -17 * var(--s)); top: calc(var(--u) * -6 * var(--s));
+  width: calc(var(--u) * 34 * var(--s)); height: calc(var(--u) * 12 * var(--s));
+  background: linear-gradient(100deg, var(--cd) 0%, var(--c1) 55%, var(--cd) 100%);
+  clip-path: polygon(12% 0, 100% 0, 88% 100%, 0 100%);
+  transform-origin: 0 50%; animation: callPlate 1.2s both;
+}
+@keyframes callPlate {
+  0% { transform: scaleX(0); opacity: 1; }
+  9% { transform: scaleX(1); }
+  76% { transform: scaleX(1); opacity: 1; }
+  100% { transform: translateX(calc(var(--u) * 10)) scaleX(1); opacity: 0; }
+}
+.callfx b {
+  position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); white-space: nowrap;
+  font-family: var(--serif); font-weight: 900; font-size: calc(var(--u) * 8.2 * var(--s)); letter-spacing: .1em; text-indent: .1em; color: #fff;
+  text-shadow: 0 calc(var(--u) * .4) 0 var(--c3), 0 0 calc(var(--u) * 1) var(--c3);
+  animation: callSlam 1.2s both;
+}
+@keyframes callSlam {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(2.6); }
+  7% { opacity: 1; }
+  13% { transform: translate(-50%, -50%) scale(.92); }
+  19% { transform: translate(-50%, -50%) scale(1); }
+  78% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.04); }
+}
+.callfx .bst {
+  position: absolute; left: calc(var(--u) * -6); top: calc(var(--u) * -6); width: calc(var(--u) * 12); height: calc(var(--u) * 12);
+  border-radius: 50%; border: calc(var(--u) * .7) solid var(--c2); animation: callBurst .55s ease-out .13s both;
+}
+@keyframes callBurst { from { transform: scale(1.6); opacity: 1; } to { transform: scale(4.2); opacity: 0; border-width: calc(var(--u) * .1); } }
+
+/* 4 点数の受け渡し: 結果の板の点数の表で、局の前の点数から数え上がる（ui.js の countScores）。動く間、増える席は緑・減る席は赤 */
+.scores .cell.up .val { color: #7fe0a8; }
+.scores .cell.down .val { color: #ff8f8f; }
+
+/* 5 終局の板: 順位の行を 4位 → 1位の順に出す（1位の前だけ少し溜める。ui.js の showFinal が --d を入れる） */
+.rank .line.linein { animation: lineIn .36s cubic-bezier(.2, .9, .3, 1) both; animation-delay: var(--d, 0s); }
+@keyframes lineIn { from { opacity: 0; translate: 60px 0; } to { opacity: 1; translate: 0 0; } }
+
+/* 6 局の始まり: 局の名前の帯が左から滑り込み、親の点数の札が光る。4人の手牌は親から順に、左から1枚ずつ起き上がる。
+   ドラ表示牌は伏せて出し、手牌が出そろったあとでめくれる（.flip） */
+.roundband {
+  position: absolute; left: 0; top: 50%; width: 100%; height: calc(var(--u) * 14); margin-top: calc(var(--u) * -7); pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+}
+.roundband::before {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, rgba(4, 12, 11, 0), rgba(4, 12, 11, .88) 18%, rgba(4, 12, 11, .88) 82%, rgba(4, 12, 11, 0));
+  transform-origin: 0 50%; animation: roundBg 1.4s both;
+}
+@keyframes roundBg {
+  0% { transform: scaleX(0); opacity: 1; }
+  14% { transform: scaleX(1); }
+  78% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(1) scaleY(0); opacity: 0; }
+}
+.roundband b {
+  position: relative; white-space: nowrap; font-family: var(--serif); font-weight: 900; font-size: calc(var(--u) * 8); letter-spacing: .1em; text-indent: .1em; color: var(--gold2);
+  text-shadow: 0 0 calc(var(--u) * 1.2) rgba(216, 181, 106, .8);
+  animation: roundText 1.4s both;
+}
+@keyframes roundText {
+  0% { opacity: 0; transform: translateX(calc(var(--u) * -26)); letter-spacing: .5em; }
+  16% { opacity: 1; transform: translateX(calc(var(--u) * 1)); letter-spacing: .1em; }
+  24% { transform: none; }
+  78% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateX(calc(var(--u) * 8)); }
+}
+.plate.oyafx { animation: oyaGlow 1.5s ease-in-out both; animation-delay: calc(var(--fa, 0s) + .25s); border-radius: 99px; }
+@keyframes oyaGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 157, 115, 0); background: rgba(255, 157, 115, 0); }
+  20%, 60% { box-shadow: 0 0 calc(var(--u) * 2.4) calc(var(--u) * .5) rgba(255, 157, 115, .9); background: rgba(255, 157, 115, .28); }
+  40% { box-shadow: 0 0 calc(var(--u) * 1) 0 rgba(255, 157, 115, .4); background: rgba(255, 157, 115, .1); }
+}
+.hand .tile.rise { transform-origin: 50% 100%; animation: tileRise .3s cubic-bezier(.2, 1.3, .4, 1) backwards; animation-delay: var(--fa, 0s); }
+@keyframes tileRise { from { translate: 0 calc(var(--u) * 1.2); scale: 1 .05; opacity: 0; } 30% { opacity: 1; } to { translate: 0 0; scale: 1 1; opacity: 1; } }
+/* めくる: 0.13秒で細くなり（伏せた面のまま）、表を出して 0.2秒で弾んで戻る（見本の x-flipA・x-flipB を1つにつないだもの） */
+.tile.flip { animation: tileFlip .33s linear both; animation-delay: var(--fa, 0s); }
+@keyframes tileFlip {
+  0% { scale: 1 1; translate: 0 0; filter: none; animation-timing-function: ease-in; }
+  39.4% { scale: .04 1; translate: 0 calc(var(--u) * -.6); filter: none; }
+  39.5% { filter: brightness(1.8); animation-timing-function: cubic-bezier(.2, 1.4, .4, 1); }
+  100% { scale: 1 1; translate: 0 0; filter: none; }
+}
+.tile.flip .face::after {
+  content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(circle at 30% 20%, rgba(255, 255, 255, .22), transparent 60%), linear-gradient(165deg, #f4c05a 0%, #d8922a 55%, #b8720f 100%);
+  animation: flipCover .33s step-end both; animation-delay: var(--fa, 0s);
+}
+@keyframes flipCover { 0% { opacity: 1; } 39.5%, 100% { opacity: 0; } }
+
+/* 7 ふだんの牌の動き（小さく速く）: ツモ牌が上から入る。切ったあとの並び・鳴いた牌は ui.js が Web Animations で動かす */
+.hand .tile.drawin { animation: tileDrawIn .15s ease-out backwards; animation-delay: var(--fa, 0s); }
+@keyframes tileDrawIn { from { translate: 0 calc(var(--u) * -2.2); opacity: 0; } to { translate: 0 0; opacity: 1; } }

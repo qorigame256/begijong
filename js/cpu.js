@@ -26,7 +26,7 @@
   const isTanyaoKind = k => k < 27 && k % 9 >= 1 && k % 9 <= 7;
 
   const LEVELS = ["weak", "normal", "strong"];
-  // 数値は Claude が置いた仮の目安（tools/luck-rate.js の --cpu0 で測って決めた）
+  // 数値は Claude が置いた目安（2026-12-07 に本人が確定。tools/luck-rate.js の --cpu0 で測って決めた）
   const TUNE = {
     weakSlip: 0.3, // 弱い: シャンテン数を見ずに切る確率
     pushUke: 8, // 強い: 警戒中の1シャンテンで押すのに要る受け入れの枚数

@@ -157,6 +157,7 @@
       r.liveLeft--;
       r.hands[seat].push(id);
       r.turn = seat; r.drawn = id; r.rinshan = rinshan; r.afterCall = false; r.kuikae = [];
+      r.furitenTemp[seat] = false; // 見逃しのフリテンは次のツモで解ける（鳴いて切っても解けない。仕様書 3章）
       this._emit({ t: "draw", seat, rinshan });
       this._setTurn();
     }
@@ -342,7 +343,6 @@
       hand.sort(byTile);
       r.river[seat].push({ id, tsumogiri, riichi: declare, called: false });
       r.drawn = null; r.rinshan = false; r.afterCall = false; r.kuikae = [];
-      r.furitenTemp[seat] = false;
       if (r.riichi[seat]) r.ippatsu[seat] = false;
       if (declare) r.riichiPending = seat;
       this._emit({ t: "discard", seat, id, tsumogiri, riichi: declare });
@@ -589,7 +589,8 @@
     // ---------- 流局 ----------
     _exhaustive() {
       const r = this.r, oya = this.oya;
-      const tenpai = [0, 1, 2, 3].map(s => MJ.shanten(countsOf(r.hands[s]), r.melds[s].length) === 0);
+      // 形式聴牌あり。ただし待ちが手に4枚ある牌だけの手はノーテン（waits の all を付けない。仕様書 3章）
+      const tenpai = [0, 1, 2, 3].map(s => this.waits(s, false).length > 0);
       const nagashi = [0, 1, 2, 3].filter(s => r.river[s].length > 0 &&
         r.river[s].every(e => MJ.isYaochu(kindOf(e.id)) && !e.called));
       const deltas = [0, 0, 0, 0], before = this.scores.slice();
@@ -649,8 +650,10 @@
       const allLast = this.bakaze === finalWind && this.kyoku === 3;
       const extension = this.bakaze > finalWind;
       let end = this.scores.some(s => s < 0);
+      // 親を含むダブロン・トリプルロンは、延長中に目標を超えた人がいても連荘を優先する（雀魂の段位戦ルール説明。仕様書 3章）
+      const multiOya = renchan && this.result && this.result.type === "win" && this.result.wins.length > 1;
       if (!end) {
-        if (extension && top >= this.goal) end = true;
+        if (extension && top >= this.goal && !multiOya) end = true;
         else if (renchan) {
           if (allLast && stopOk && this.rankOrder()[0] === this.oya && this.scores[this.oya] >= this.goal) end = true;
         } else if (allLast && (top >= this.goal || this.length === "full")) end = true; // 全荘は延長しない（北4局で親が流れたら終わり）
