@@ -78,19 +78,30 @@ button { font-family: inherit; color: inherit; }
 /* ---------- 卓 ---------- */
 #game { display: flex; align-items: center; justify-content: center; }
 #table { position: relative; width: calc(var(--u) * 100); height: calc(var(--u) * 100); }
+/* 卓の縁（本人決定 2026-12-07。見本 tools/look-sample の「2. 卓の布と縁」から B）: 木目の縁を卓の内側 1.8u に敷き、布をその内側に沈める。
+   前は布の外に 0.9u の焦げ茶の縁と細い金の線。縁は手牌の下の縁（卓の端から 2.2u）より外に収める（太くすると手牌が縁に乗る） */
+#table::before {
+  content: ""; position: absolute; inset: 0; border-radius: calc(var(--u) * 4.4);
+  background:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='420' height='420'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.006 0.32' numOctaves='3' seed='7' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.10  0 0 0 0 0.05  0 0 0 0 0.02  0 0 0 1.1 -0.2'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>"),
+    linear-gradient(160deg, #7c4b2a 0%, #5b3419 45%, #3d210f 100%);
+  box-shadow:
+    inset 0 0 0 calc(var(--u) * 0.12) rgba(255, 214, 160, .3),
+    inset 0 calc(var(--u) * 0.35) calc(var(--u) * 0.5) rgba(255, 222, 176, .22),
+    0 calc(var(--u) * 1.5) calc(var(--u) * 4) rgba(0, 0, 0, .7);
+}
 #board { position: absolute; inset: 0; }
 .felt {
-  position: absolute; inset: calc(var(--u) * 0.9);
-  border-radius: calc(var(--u) * 3.2);
+  position: absolute; inset: calc(var(--u) * 1.8);
+  border-radius: calc(var(--u) * 2.9);
   background:
     url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.11 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
     radial-gradient(ellipse at 50% 45%, #23826a 0%, #156350 45%, #0c4034 80%, #082f27 100%);
   box-shadow:
     inset 0 0 calc(var(--u) * 9) rgba(0, 0, 0, .55),
+    inset 0 calc(var(--u) * 0.6) calc(var(--u) * 0.9) rgba(0, 0, 0, .55),
     inset 0 0 0 calc(var(--u) * 0.25) rgba(216, 181, 106, .35),
-    0 0 0 calc(var(--u) * 0.9) #2a1a0d,
-    0 0 0 calc(var(--u) * 1.05) rgba(216, 181, 106, .45),
-    0 calc(var(--u) * 1.5) calc(var(--u) * 4) rgba(0, 0, 0, .7);
+    0 0 0 calc(var(--u) * 0.15) #24140a;
 }
 
 .seat { position: absolute; inset: 0; pointer-events: none; }
@@ -377,9 +388,15 @@ button { font-family: inherit; color: inherit; }
   /* 2026-12-01 に 38u・24u から広げた（立直棒の置き場 .stick-slot を中に入れるため）。下の縁 64u は捨て牌の始まり（64.2u）の手前 */
   position: absolute; left: calc(var(--u) * 36); top: calc(var(--u) * 36); width: calc(var(--u) * 28); height: calc(var(--u) * 28);
   border-radius: calc(var(--u) * 2.4);
-  background: linear-gradient(160deg, rgba(12, 30, 26, .94), rgba(4, 12, 11, .94));
-  border: 1px solid rgba(216, 181, 106, .6);
-  box-shadow: 0 calc(var(--u) * 0.6) calc(var(--u) * 2.4) rgba(0, 0, 0, .6), inset 0 0 calc(var(--u) * 2.5) rgba(216, 181, 106, .14);
+  /* 漆の黒と太い金の縁（本人決定 2026-12-07。見本 tools/look-sample の「4. 中央の四角」から C）。前は深緑の板に 1px の金の縁。
+     1px の縁は残して金にし（外すと中の置き場所が 1px 動く）、内側の影で金を合わせて 0.45u にする */
+  background: linear-gradient(160deg, #1d1513 0%, #070404 100%);
+  border: 1px solid #c9a35c;
+  box-shadow:
+    inset 0 0 0 calc(var(--u) * 0.45 - 1px) #c9a35c,
+    inset 0 0 0 calc(var(--u) * 0.6 - 1px) #5e4520,
+    inset 0 0 calc(var(--u) * 2.5) rgba(216, 181, 106, .18),
+    0 calc(var(--u) * 0.6) calc(var(--u) * 2.4) rgba(0, 0, 0, .6);
 }
 .center .core { position: absolute; inset: calc(var(--u) * 6.7); /* 中の置き場所は広げる前と同じ（42.7u〜57.3u） */ display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--u) * 0.45); }
 .center .round {
