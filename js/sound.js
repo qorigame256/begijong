@@ -10,7 +10,7 @@
  *   Sound.setStyle("chime")      雰囲気を変える（鳴っている BGM も入れ替える）。
  *   Sound.setLevel("all"|"se"|"off")  すべて／効果音だけ／鳴らさない。
  *   Sound.bgm("normal"|"riichi"|null) BGM を切り替える（同じなら何もしない。0.8 秒で入れ替わる）。
- *   Sound.se(name)               効果音。name は SE の名前（discard call riichi win ryukyoku start end yaku0〜yaku7 total totalBig）。
+ *   Sound.se(name)               効果音。name は SE の名前（discard call riichi win ryukyoku start end yaku0〜yaku7 total totalBig count row0〜row3）。
  * 書き出し（tools/sound-render.js）は Sound.engine(ctx, style) を OfflineAudioContext に対して直接使う。
  */
 (function (root) {
@@ -248,6 +248,13 @@
       totalBig(t) { [79, 83, 86, 91].forEach((m, i) => bell(seBus, m, t + i * 0.03, 0.09, { ...B5, dur: 0.7 })); for (const m of [43, 55, 67, 71, 74]) epiano(seBus, m, t, 0.7, 0.07, 0.1); },
     };
     [79, 81, 83, 86, 88, 91, 93, 95].forEach((m, i) => { SE["yaku" + i] = t => bell(seBus, m, t, 0.16, { ...B5, dur: 0.3 }); });
+    // 点数の数え上がり（ui.js の countScores。0.8秒・1-(1-p)^3 の速さ）: 動いた量が 1/6 ずつ増える時刻に小さな粒、止まった時に小さく2音（仕様書 6.12章。本人が案2を選択）
+    SE.count = t => {
+      for (let i = 0; i < 6; i++) bell(seBus, 93, t + 0.8 * (1 - Math.cbrt(1 - i / 6)), 0.055, { ...B5, dur: 0.07, wet: 0.05 });
+      [86, 91].forEach((m, i) => bell(seBus, m, t + 0.8 + i * 0.04, 0.11, { ...B5, dur: 0.35 }));
+    };
+    // 終局の板の行が出るたび（row0 = 1位 … row3 = 4位）: 同じ高さの1音、1位だけ少し高い（仕様書 6.12章。本人が案1を選択）
+    [0, 1, 2, 3].forEach(r => { SE["row" + r] = t => bell(seBus, r ? 86 : 91, t, r ? 0.09 : 0.11, { ...B5, dur: 0.25 }); });
 
     let style = STYLE[styleName] ? styleName : "chime";
     /** BGM の1回の流れ。start から mode の曲を、until まで予約する（何度呼んでもよい。予約済みの小節は飛ばす）。 */

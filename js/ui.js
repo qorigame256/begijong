@@ -1313,6 +1313,8 @@
     if (!card) return;
     const cells = [...card.querySelectorAll(".scores .cell[data-to]")].filter(c => c.dataset.from !== c.dataset.to);
     const t0 = performance.now() + delay, dur = speed(800), tail = dur + speed(100);
+    // 数え始める時に音（仕様書 6.12章）。数える前に板を押して飛ばした・閉じたら鳴らさない（stopReveal が止める）
+    if (cells.length) sfxTimers.push(setTimeout(() => { if (card.isConnected && !card.classList.contains("skip")) Sound.se("count"); }, Math.max(0, delay)));
     const step = () => {
       if (!card.isConnected) return;
       const t = card.classList.contains("skip") ? Infinity : performance.now() - t0;
@@ -1330,7 +1332,8 @@
   // 結果の板で役を1つずつ出す（本人の注文 2026-12-04。雀魂の形）。時刻は板が出てからの秒。style.css の .rv が --d だけ待って出す
   const REVEAL = { first: 0.5, step: 0.45, total: 0.55, scores: 0.6 };
   let revealTimers = [];
-  function stopReveal() { for (const id of revealTimers) clearTimeout(id); revealTimers = []; }
+  let sfxTimers = []; // 板の動きに合わせた音（数え上がり・終局の行）。revealTimers と違い、残っていても板を押して飛ばす対象にしない
+  function stopReveal() { for (const id of revealTimers.concat(sfxTimers)) clearTimeout(id); revealTimers = []; sfxTimers = []; }
   /** 役の出る時刻を決める。返すのは {at: [役ごとの秒], total: 点数の秒, end: 次の和了の始まりの秒}。 */
   function revealPlan(w, t0) {
     const n = w.yaku.filter(y => y[1] > 0).length;
@@ -1399,7 +1402,7 @@
   function showFinal() {
     const f = v.final;
     // 順位の行を 4位 → 1位の順に 0.45秒おきに出し、1位の前だけ 0.3秒溜める（仕様書 6.12章 5。見本の場面5の B）
-    const lineAt = i => sec((350 + (3 - i) * 450 + (i === 0 ? 300 : 0)) / 1000);
+    const lineMs = i => 350 + (3 - i) * 450 + (i === 0 ? 300 : 0), lineAt = i => sec(lineMs(i) / 1000);
     const lines = f.order.map((s, i) => `<div class="line linein ${s === ME ? "me" : ""}" style="--d:${lineAt(i)}" data-seat="${Number(s)}">
       <span class="no">${i + 1}位</span><span class="nm">${esc(v.names[s])}<span class="rt"></span></span>
       <span class="sc">${Number(f.scores[s])}</span><span class="pt">${f.points[i] > 0 ? "+" : ""}${Number(f.points[i]).toFixed(1)}</span></div>`).join(""); // 参加者には部屋主から届いた値なので、数として出す（文字を HTML として読ませない）
@@ -1413,6 +1416,8 @@
       if (my !== session) return;
       if (val === "again") startGame(); else goHome();
     });
+    // 行が出るたびに音（仕様書 6.12章）。出る前に板を閉じたら残りは鳴らさない（hideOverlay → stopReveal）
+    f.order.forEach((s, i) => sfxTimers.push(setTimeout(() => Sound.se("row" + i), speed(lineMs(i)))));
     fillRates();
   }
   /** 終局の板に、戦績に数えた対局ならレートと増減を入れる（部屋主は記録したあと、参加者は部屋主から届いたあと）。 */
