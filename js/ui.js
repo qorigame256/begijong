@@ -60,10 +60,11 @@
           length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
           cpu: Cpu.LEVELS.includes(o.cpu) || o.cpu === "mortal" ? o.cpu : "normal", openHands: o.openHands === true,
           sound: Sound.LEVELS.includes(o.sound) ? o.sound : "all", mortal: o.mortal === true, winFx: WIN_FX.includes(o.winFx) ? o.winFx : "gold",
+          drill: Drill.LEVELS.includes(o.drill) ? o.drill : "easy",
         };
       }
     } catch (e) { /* 読めなければ既定 */ }
-    return { length: "south", start: Mahjong.START_SCORE, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold" };
+    return { length: "south", start: Mahjong.START_SCORE, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy" };
   }
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* 保存できなくても続ける */ }
@@ -454,6 +455,7 @@
     resetAuto();
     mark.game = mark.last = null; mark.pending = false; mark.n = 0; mark.round = []; mark.listOpen = false; mark.checked = false;
     $("#reviewModal").classList.add("hidden");
+    closeDrill(); // 参加者が何切る問題を解いている間に、部屋主が対局を始めたとき
     drawAux();
     bubbles.innerHTML = "";
     board.innerHTML = '<div class="felt"></div>';
@@ -1555,6 +1557,7 @@
       if (rvWorker) { rvWorker.terminate(); rvWorker = null; }
       rvPending = null;
       if (!$("#reviewModal").classList.contains("hidden")) drawReview();
+      if (!$("#drillModal").classList.contains("hidden")) drawDrill();
     };
     try { rvWorker = new Worker("js/ev-worker.js"); } catch (e) { rvEv.delete(sc); rvPending = null; return; }
     rvWorker.onmessage = e => finish(e.data);
@@ -1581,11 +1584,20 @@
     const why = c.by === "ai" ? "AI の評価と大差" : c.back ? "シャンテン戻し" : `進む牌 −${c.loss}枚`;
     return `<span class="rv-auto"><b>自動</b>${why}</span>${sc.marked ? '<span class="rv-auto mk"><b>迷った</b></span>' : ""}`;
   }
-  function sceneHtml(sc) {
-    const sv = sc.view, me = sv.seat;
-    const isCall = sc.kind === "call", asked = isCall ? sv.options.tile : null; // 鳴きの場面: 鳴くかを聞かれた牌（河で光らせる）
+  /** 場面の牌に付けるドラの印のクラス（牌 id → " dora" | ""）。 */
+  function doraCls(sv) {
     const dora = sv.doraInd.map(t => MJ.doraOf(kindOf(t)));
-    const dc = id => (isDora(id, dora) ? " dora" : "");
+    return id => (isDora(id, dora) ? " dora" : "");
+  }
+  /** 場面の見出しの行（局・何打目・残り・ドラ表示牌）。tail は行の終わりに足すもの。 */
+  function rvInfoHtml(sv, tail) {
+    return `<div class="rv-info">${roundName(sv)}${sv.honba ? ` ${sv.honba}本場` : ""}<span>この局の${sv.rivers[sv.seat].length + 1}打目</span><span>残り ${sv.liveLeft}</span>
+        <span class="rv-dora">ドラ表示 ${sv.doraInd.map(t => tile(t)).join("")}</span>${tail || ""}</div>`;
+  }
+  /** 振り返り・何切る問題の盤面（相手3人と自分の行。上家・対面・下家・自分の順）。 */
+  function rvBoardHtml(sc, dc) {
+    const sv = sc.view, me = sv.seat;
+    const asked = sc.kind === "call" ? sv.options.tile : null; // 鳴きの場面: 鳴くかを聞かれた牌（河で光らせる）
     // 相手の手（仕様書 6.11章「相手の手」）。局の結果が出てから届くので、届く前・古い記録の場面には無い
     const oth = new Map((Review.others(sc) || []).map(o => [o.seat, o]));
     const othHtml = s => {
@@ -1610,24 +1622,44 @@
         ${sv.riichi[s] ? '<span class="rc">リーチ</span>' : ""}</div>
         ${s === me ? "" : othHtml(s)}<div class="rv-river">${river}</div>${sv.melds[s].length ? `<div class="rv-melds">${sv.melds[s].map(m => meldHtml(m, s)).join("")}</div>` : ""}</div>`;
     };
-    const opp = [3, 2, 1].map(pos => seatLine((me + pos) % 4, SEAT_LABEL[pos])).join("");
-    const memo = `<textarea class="rv-memo" data-rv-memo rows="2" maxlength="${Review.MEMO_MAX}" placeholder="メモ">${esc(sc.memo || "")}</textarea>`;
-    if (isCall) return callSceneHtml(sc, opp + seatLine(me, SEAT_LABEL[0]), memo, dc);
+    return [3, 2, 1].map(pos => seatLine((me + pos) % 4, SEAT_LABEL[pos])).join("") + seatLine(me, SEAT_LABEL[0]);
+  }
+  /** 場面の手牌（とツモ牌）。答えたあと（振り返り・答えた何切る問題）は、切った牌を目立たせ、牌に触れると表のその牌の行を選ぶ。 */
+  function rvHandHtml(sc, dc) {
+    const sv = sc.view;
     const cutCls = id => (id === sc.cut ? " cut" : "");
     // 手牌の牌に触れると、表のその牌の行を選ぶ（下の「切ると、待ち」の行が変わる。本人決定 2026-12-02）
     const rowAttr = id => `data-rv-row="${Assist.evKey(kindOf(id), isRed(id))}"`;
-    const hand = sv.hand.map(id => tile(id, cutCls(id) + dc(id), rowAttr(id))).join("") +
+    return sv.hand.map(id => tile(id, cutCls(id) + dc(id), rowAttr(id))).join("") +
       (sv.drawn !== null && sv.drawn !== undefined ? tile(sv.drawn, "drawn" + cutCls(sv.drawn) + dc(sv.drawn), rowAttr(sv.drawn)) : "");
-
+  }
+  function sceneHtml(sc) {
+    const sv = sc.view;
+    const dc = doraCls(sv);
+    const board = rvBoardHtml(sc, dc);
+    const memo = `<textarea class="rv-memo" data-rv-memo rows="2" maxlength="${Review.MEMO_MAX}" placeholder="メモ">${esc(sc.memo || "")}</textarea>`;
+    if (sc.kind === "call") return callSceneHtml(sc, board, memo, dc);
     const rows = Review.rows(sc);
     startRvEv(sc, rows);
+    return `${rvInfoHtml(sv, checkTag(sc))}
+      <div class="rv-board">${board}</div>
+      <div class="rv-hand">${rvHandHtml(sc, dc)}${copyHtml(sv)}</div>
+      ${memo}
+      ${rvTableHtml(sc, rows, rv.sel, null)}`;
+  }
+  /**
+   * 切る牌ごとの表（受け入れ・和了率・期待値・Mortal の順位）と、選んだ行の「切ると、待ち（進む牌）」の行。
+   * selKey: 選んだ行（無ければ切った牌の行）。correct: 何切る問題の正解の行の key の配列（振り返りは null）。
+   */
+  function rvTableHtml(sc, rows, selKey, correct) {
     const e = rvEv.get(sc);
     const hasAi = Array.isArray(sc.ai);
     const topUke = Math.max(0, ...rows.filter(r => r.keep).map(r => r.total));
     const evOf = r => (e && e.done && e.map ? e.map.get(r.key) : null);
     const topEv = Math.max(0, ...rows.map(r => { const c = evOf(r); return c ? c.ev : 0; }));
     const aiRiichiKey = sc.aiRiichi !== null ? Assist.evKey(kindOf(sc.aiRiichi), isRed(sc.aiRiichi)) : null;
-    const sel = rows.find(r => r.key === rv.sel) || rows.find(r => r.cut) || rows[0];
+    const sel = rows.find(r => r.key === selKey) || rows.find(r => r.cut) || rows[0];
+    const isOk = r => !!correct && correct.includes(r.key);
     const evCells = r => {
       if (!e) return "<td>—</td><td>—</td>";
       if (!e.done) return '<td class="wait" colspan="2">計算中</td>';
@@ -1638,7 +1670,7 @@
     const table = !rows.length ? "" : `<div class="st-wrap"><table class="rv-table">
       <tr><th>切る牌</th><th>切ったあと</th><th>受け入れ</th><th>和了率</th><th>期待値</th>${hasAi ? "<th>AI</th>" : ""}</tr>
       ${rows.map(r => `<tr class="${r.cut ? "cut" : ""} ${r === sel ? "sel" : ""}" data-rv-row="${r.key}">
-        <th><span class="rv-k">${tileBy(r.k, r.red)}${r.cut ? `<span class="rv-cut">${sc.riichi ? "リーチで切った" : "切った"}</span>` : ""}</span></th>
+        <th><span class="rv-k">${tileBy(r.k, r.red)}${isOk(r) ? '<span class="dr-ok">正解</span>' : ""}${r.cut ? `<span class="rv-cut">${sc.riichi ? "リーチで切った" : "切った"}</span>` : ""}</span></th>
         <td class="${r.keep ? "" : "back"}">${r.shanten <= 0 ? "テンパイ" : r.shanten + "シャンテン"}${r.keep ? "" : "（戻し）"}</td>
         <td class="${r.keep && r.total === topUke && topUke > 0 ? "top" : ""}">${r.total}枚</td>
         ${evCells(r)}
@@ -1647,12 +1679,7 @@
     const ukeLine = !sel ? "" : `<div class="rv-uke"><span class="lab">${tileBy(sel.k, sel.red)}を切ると、${sel.shanten <= 0 ? "待ち" : "進む牌"}（${sel.total}枚）</span>
       <div class="tiles">${sel.uke.map(u => `<span class="u">${kindTile(u.k)}<b>${u.left}</b></span>`).join("") || "なし"}</div></div>`;
     const aiNote = sc.aiBest && AI_BEST[sc.aiBest] ? `<div class="rv-note">AI のいちばんは「${AI_BEST[sc.aiBest]}」</div>` : "";
-    return `<div class="rv-info">${roundName(sv)}${sv.honba ? ` ${sv.honba}本場` : ""}<span>この局の${sv.rivers[me].length + 1}打目</span><span>残り ${sv.liveLeft}</span>
-        <span class="rv-dora">ドラ表示 ${sv.doraInd.map(t => tile(t)).join("")}</span>${checkTag(sc)}</div>
-      <div class="rv-board">${opp}${seatLine(me, SEAT_LABEL[0])}</div>
-      <div class="rv-hand">${hand}${copyHtml(sv)}</div>
-      ${memo}
-      ${table}${ukeLine}${aiNote}`;
+    return `${table}${ukeLine}${aiNote}`;
   }
   /** 「牌姿をコピー」のボタン（手牌を mpsz 形式でクリップボードへ。仕様書 6.11章）。押したあとの文言は rv.copied に覚える（描き直しで消えないように）。 */
   function copyHtml(sv) {
@@ -1785,6 +1812,134 @@
     drawReview();
   });
   $("#reviewClose").addEventListener("click", () => closeReview());
+
+  // ---------- 何切る問題（仕様書 6.13章）。問題は drill.js を drill-worker.js（裏の Worker）で作る。成績は板を開いている間だけ ----------
+  const DRILL_LABEL = { easy: "やさしい", normal: "ふつう", hard: "むずかしい" };
+  // sc: いまの問題の場面（振り返りの場面と同じ形。答える前は cut が null）、grade: Drill.grade の答え、ok: 正解したか
+  // next: 先に作っておく次の問題 {level, promise}、token: 問題を替えるたびに増やす（古い答え・ヒントを捨てる）、failed: 作れなかった
+  const dr = { sc: null, grade: null, ok: false, sel: null, solved: 0, right: 0, next: null, token: 0, seq: 0, failed: false };
+  let drWorker = null;
+  /** 問題を1つ作る → {view, level, seat, log} | null。Worker が使えなければ、この画面で作る。 */
+  function drillFetch(level) {
+    if (!drWorker && typeof Worker !== "undefined") {
+      try { drWorker = new Worker("js/drill-worker.js"); } catch (e) { drWorker = null; }
+    }
+    if (!drWorker) {
+      try {
+        const p = Drill.make({ level, Mortal: mortalOk ? Mortal : null });
+        return Promise.resolve(p && { view: p.view, level: p.level, seat: p.seat, log: p.log });
+      } catch (e) { console.error(e); return Promise.resolve(null); }
+    }
+    const w = drWorker, id = ++dr.seq;
+    return new Promise(res => {
+      const done = d => { w.removeEventListener("message", on); w.removeEventListener("error", fail); res(d); };
+      const on = e => { if (e.data && e.data.id === id) done(e.data.ok ? e.data : null); };
+      const fail = () => done(null);
+      w.addEventListener("message", on);
+      w.addEventListener("error", fail);
+      w.postMessage({ id, level, mortal: mortalOk });
+    });
+  }
+  function openDrill() {
+    dr.solved = dr.right = 0;
+    $("#drillModal").classList.remove("hidden");
+    drillNext();
+  }
+  function closeDrill() {
+    if ($("#drillModal").classList.contains("hidden")) return;
+    $("#drillModal").classList.add("hidden");
+    dr.token++; dr.next = null; dr.sc = null;
+    stopRvEv();
+    if (drWorker) { drWorker.terminate(); drWorker = null; }
+  }
+  /** 次の問題を出す（先に作ってあればすぐ。答える前に押したら、いまの問題は数えずに替える）。 */
+  function drillNext() {
+    const token = ++dr.token, level = settings.drill;
+    stopRvEv();
+    dr.sc = null; dr.failed = false; dr.sel = null;
+    const pr = dr.next && dr.next.level === level ? dr.next.promise : drillFetch(level);
+    dr.next = null;
+    drawDrill();
+    pr.then(p => {
+      if (token !== dr.token) return;
+      if (!p) { dr.failed = true; return drawDrill(); }
+      drillShow(p, token);
+    });
+  }
+  function drillShow(p, token) {
+    const sc = { n: 0, view: p.view, cut: null, riichi: false, ai: null, aiRiichi: null, aiBest: null, aiGap: null, memo: "", others: null, marked: false, check: null };
+    dr.sc = sc; dr.grade = Drill.grade(p.view); dr.ok = false;
+    startRvEv(sc, dr.grade ? dr.grade.rows : []); // 期待値は答える前から裏で計算しておく（出すのは答えたあと）
+    if (p.log && mortalOk) {
+      Mortal.hint(mortalCl, p.log, p.view).then(h => {
+        if (token !== dr.token || !h) return;
+        const s = Review.scene(p.view, { id: -1 }, h); // Mortal のおすすめを場面の形（ai・aiRiichi・aiBest）にそろえる
+        sc.ai = s.ai; sc.aiRiichi = s.aiRiichi; sc.aiBest = s.aiBest;
+        if (sc.cut !== null) drawDrill();
+      }).catch(e => console.warn("Mortal:", e.message));
+    }
+    dr.next = { level: p.level, promise: drillFetch(p.level) }; // 次の問題を裏で作っておく
+    drawDrill();
+  }
+  function drillAnswer(id) {
+    const sc = dr.sc;
+    if (!sc || sc.cut !== null || !dr.grade) return;
+    sc.cut = id;
+    dr.ok = dr.grade.correct.includes(Assist.evKey(kindOf(id), isRed(id)));
+    dr.solved++;
+    if (dr.ok) dr.right++;
+    Sound.se("discard");
+    drawDrill();
+  }
+  function drawDrill() {
+    const sc = dr.sc, answered = !!sc && sc.cut !== null;
+    const lv = `<span class="seg dr-lv">${Drill.LEVELS.map(l => `<button type="button" data-dr-lv="${l}" class="${l === settings.drill ? "on" : ""}">${DRILL_LABEL[l]}</button>`).join("")}</span>`;
+    const head = `<div class="as-head rv-head"><span class="ttl">何切る問題</span>${lv}
+      ${dr.solved ? `<span class="dr-score">${dr.solved}問中${dr.right}問正解</span>` : ""}
+      <button type="button" class="pill dr-next" data-dr-next ${sc ? "" : "disabled"}>次の問題</button></div>`;
+    let body;
+    if (!sc) body = `<div class="st-none">${dr.failed ? "問題を作れませんでした" : "問題を作っています"}</div>`;
+    else {
+      const sv = sc.view, dc = doraCls(sv);
+      const hand = answered ? rvHandHtml(sc, dc)
+        : sv.hand.map(id => tile(id, dc(id), `data-dr-cut="${id}"`)).join("") + (sv.drawn !== null ? tile(sv.drawn, "drawn" + dc(sv.drawn), `data-dr-cut="${sv.drawn}"`) : "");
+      let after = "";
+      if (answered) {
+        // 外れたら正解の牌を、当たったら同じ受け入れのほかの正解の牌を並べる
+        const rows = Review.rows(sc), okRows = rows.filter(r => dr.grade.correct.includes(r.key) && !(dr.ok && r.cut));
+        const list = !okRows.length ? "" : `<span class="lab">${dr.ok ? "ほかの正解" : "正解は"}</span>${okRows.map(r => tileBy(r.k, r.red)).join("")}`;
+        after = `<div class="dr-verdict ${dr.ok ? "ok" : "ng"}"><b>${dr.ok ? "正解" : "不正解"}</b>${list}</div>
+          ${rvTableHtml(sc, rows, dr.sel, dr.grade.correct)}`;
+      }
+      body = `${rvInfoHtml(sv)}<div class="rv-board">${rvBoardHtml(sc, dc)}</div>
+        <div class="rv-hand ${answered ? "" : "dr-ask"}">${hand}</div>${after}`;
+    }
+    $("#drillBody").innerHTML = head + body;
+  }
+  $("#drillBody").addEventListener("click", e => {
+    const lv = e.target.closest("[data-dr-lv]");
+    if (lv) {
+      if (lv.dataset.drLv === settings.drill) return;
+      settings.drill = lv.dataset.drLv;
+      saveSettings();
+      dr.next = null; // 先に作った問題は前の難しさのもの
+      return drillNext();
+    }
+    if (e.target.closest("[data-dr-next]")) return drillNext();
+    const cut = e.target.closest("[data-dr-cut]");
+    if (cut) return drillAnswer(+cut.dataset.drCut);
+    const row = e.target.closest("[data-rv-row]");
+    if (row && dr.sc && dr.sc.cut !== null) { dr.sel = +row.dataset.rvRow; drawDrill(); }
+  });
+  // 答えたあとは、振り返りと同じく、マウスが表の行・手牌の牌に乗ったらその切る牌を選ぶ
+  $("#drillBody").addEventListener("pointerover", e => {
+    if (e.pointerType !== "mouse" || !dr.sc || dr.sc.cut === null) return;
+    const row = e.target.closest("[data-rv-row]");
+    if (!row || +row.dataset.rvRow === dr.sel) return;
+    dr.sel = +row.dataset.rvRow;
+    drawDrill();
+  });
+  $("#drillClose").addEventListener("click", () => closeDrill());
 
   function showError(err) {
     console.error(err);
@@ -2125,8 +2280,7 @@
     for (const b of document.querySelectorAll("#fxSeg button")) b.classList.toggle("on", b.dataset.v === settings.winFx);
     $("#statsBtn").classList.toggle("hidden", !statsRows().length); // 記録が1人分以上あるとき
     reviews = loadReviews();
-    $("#reviewBtn").classList.toggle("hidden", !reviews.games.length); // 印を付けた・自動で拾った場面のある対局が1つ以上あるとき
-    $("#homePills").classList.toggle("hidden", $("#statsBtn").classList.contains("hidden") && !reviews.games.length);
+    $("#reviewBtn").classList.toggle("hidden", !reviews.games.length); // 印を付けた・自動で拾った場面のある対局が1つ以上あるとき（何切る問題はいつも出す）
     const note = homeNote ? `<div class="room-note">${esc(homeNote)}</div>` : "";
     if (asGuest) {
       let h;
@@ -2283,6 +2437,7 @@
   $("#statsBtn").addEventListener("click", () => { drawStats(); $("#statsModal").classList.remove("hidden"); });
   $("#statsClose").addEventListener("click", () => $("#statsModal").classList.add("hidden"));
   $("#reviewBtn").addEventListener("click", () => openReview(null));
+  $("#drillBtn").addEventListener("click", () => openDrill());
 
   if (JOIN_CODE) {
     mode = "guest";
@@ -2298,5 +2453,5 @@
   drawHome();
 
   // 確かめ用（コンソールから対局の中を見る）
-  window.SettaiDebug = { get game() { return table && table.g; }, get table() { return table; }, get room() { return room; }, get guest() { return guest; }, get assist() { return myAssist(); }, get mortal() { return { ok: mortalOk, hint: mh, log: mlog }; }, settings };
+  window.SettaiDebug = { get game() { return table && table.g; }, get table() { return table; }, get room() { return room; }, get guest() { return guest; }, get assist() { return myAssist(); }, get mortal() { return { ok: mortalOk, hint: mh, log: mlog }; }, get drill() { return dr; }, settings };
 })();

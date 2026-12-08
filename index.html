@@ -48,6 +48,7 @@
     <div id="homePills" class="home-pills">
       <button type="button" id="statsBtn" class="pill hidden">戦績</button>
       <button type="button" id="reviewBtn" class="pill hidden">振り返り</button>
+      <button type="button" id="drillBtn" class="pill">何切る問題</button>
     </div>
     <div id="roomBox" class="host-only"></div>
     <div id="homeRig" class="host-only"></div>
@@ -136,12 +137,20 @@
   </div>
 </div>
 
+<div id="drillModal" class="backdrop hidden">
+  <div class="card wide review drill">
+    <div id="drillBody"></div>
+    <div class="card-foot"><button type="button" id="drillClose" class="bigbtn small">閉じる</button></div>
+  </div>
+</div>
+
 <script src="js/calc.js"></script>
 <script src="js/rig.js"></script>
 <script src="js/game.js"></script>
 <script src="js/cpu.js"></script>
 <script src="js/assist.js"></script>
 <script src="js/review.js"></script>
+<script src="js/drill.js"></script>
 <script src="js/mortal.js"></script>
 <script src="js/table.js"></script>
 <script src="js/stats.js"></script>

@@ -222,7 +222,7 @@
       if (!byKey.has(key)) byKey.set(key, { key, id, k: d.k, red: d.red, shanten: d.shanten, total: d.total, uke: d.uke, keep: d.keep, cut: false, ai: 0 });
     }
     const at = id => byKey.get(Assist.evKey(kindOf(id), isRed(id)));
-    const cut = at(sc.cut);
+    const cut = isId(sc.cut) ? at(sc.cut) : null; // 何切る問題（drill.js）は答える前に cut が null
     if (cut) cut.cut = true;
     (sc.ai || []).forEach((id, i) => { const r = at(id); if (r && !r.ai) r.ai = i + 1; });
     return [...byKey.values()].sort((x, y) => x.shanten - y.shanten || y.total - x.total || x.k - y.k || (x.red ? 1 : 0) - (y.red ? 1 : 0));

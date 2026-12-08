@@ -850,6 +850,20 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 .rv-uke .u .tile { --w: 2.6; }
 .rv-uke .u b { font-size: 12px; color: #e9dfc4; }
 .rv-note { margin-top: 10px; font-size: 13px; color: #cbbcff; }
+/* 何切る問題（仕様書 6.13章）: 振り返りの板と同じ盤面・表に、難しさ・成績・正解の印を足す */
+.dr-lv button { padding: 5px 14px; font-size: 13px; }
+.dr-score { font-size: 13px; color: #cfd8d3; font-variant-numeric: tabular-nums; }
+.rv-head .dr-next { margin-left: auto; }
+.rv-head .dr-next:disabled { opacity: .35; cursor: default; }
+.rv-hand.dr-ask .tile { cursor: pointer; transition: translate .12s; }
+.rv-hand.dr-ask .tile:hover { translate: 0 calc(var(--u) * -1); }
+.dr-verdict { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: -4px 0 14px; }
+.dr-verdict b { margin-right: 10px; padding: 3px 20px; border-radius: 99px; font-family: var(--serif); font-size: 20px; letter-spacing: .15em; }
+.dr-verdict.ok b { background: linear-gradient(#f3dc98, #c99c40); color: #2a1a05; }
+.dr-verdict.ng b { background: rgba(0, 0, 0, .3); border: 1px solid #ff9f8f; color: #ffb4a6; }
+.dr-verdict .lab { font-size: 13px; color: #a9b8b2; }
+.dr-verdict .tile { --w: 2.8; }
+.rv-table .dr-ok { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #3f8f5a; color: #effff3; font-weight: 700; }
 /* 鳴きの場面（仕様書 6.11章「鳴きの判断の振り返り」）: 聞かれた牌・答え方ごとの表 */
 .rv-river .tile.asked .face, .rv-asked .tile .face { outline: calc(var(--u) * 0.35) solid #ffd76a; outline-offset: 1px; }
 .rv-asked { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; margin-left: calc(var(--u) * 2.4); }
