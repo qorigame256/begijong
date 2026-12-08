@@ -140,7 +140,8 @@
     _takeRandom() { return this.rig.takeRandom(this.r.pool); }
     _flipDora() {
       const r = this.r;
-      r.doraInd.push(this._takeRandom());
+      // 局の1枚目は、牌操作の配牌ドラの指定があれば配る前に決めてある（rig.js の firstDora）
+      r.doraInd.push(r.doraInd.length ? this._takeRandom() : this.rig.firstDora(r.pool));
       r.uraInd.push(this._takeRandom());
       this._emit({ t: "dora", id: r.doraInd[r.doraInd.length - 1] });
     }
@@ -535,6 +536,7 @@
       const r = this.r, honba = this.honba, oya = this.oya;
       const deltas = [0, 0, 0, 0], wins = [];
       const before = this.scores.slice();
+      this.rig.fixUra(this, winners, info); // 牌操作の裏ドラの指定: 立直して和了った席に合わせて裏ドラ表示牌を選び直す（点数を数える前に）
       winners.forEach((seat, i) => {
         const res = this._score(seat, info.tile, { tsumo: info.tsumo, chankan: info.chankan });
         const isOya = seat === oya, d = [0, 0, 0, 0];

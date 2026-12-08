@@ -16,6 +16,11 @@
  *            予約した牌は局の最初に取り置きする（this.reserved。袋には入れたまま、ほかの抽選の対象から外す）。
  *     block  出ない牌（同じ書き方。赤は書かない。種類ごと）。この席の配牌の抽選とツモに来ない（配牌の指定・ツモの予約は別。
  *            入れられる牌がほかに無いときだけ来る）。ほかの席には来る。
+ *     dora   配牌ドラの枚数（null おまかせ・0〜7）。配牌の13枚のうちドラの牌（表ドラの種類と赤5。画面で光る牌）をこの枚数にする。
+ *            どれかの席が指定していると、配る前に1枚目のドラ表示牌を決める（preDora。game.js の _flipDora が使う）。
+ *            配牌の指定・役牌テーマで先に入った牌も数え、残りの抽選で合わせる。テーマ・出ない牌に合う牌で足りなければ、いちばん近い枚数。
+ *     ura    裏ドラの乗る枚数（null おまかせ・0〜4）。この席が立直して和了ったとき、裏ドラ表示牌を和了った手に合わせて選び直す（fixUra。
+ *            カンで表示牌が増えていれば合計で数える。合わせられなければ、いちばん近い枚数）。
  *   hand と draws は同じ牌を何枚でも書ける。袋に残っていない牌は写し（_extra。番号 136 以上）を作り、
  *   代わりに袋から別の牌を1枚抜く（山の枚数は変えない）。写しは配牌の指定・ツモの予約のときだけ作る。
  */
@@ -27,6 +32,11 @@
 
   const kindOf = id => (id % 136) >> 2; // 136 以上は牌操作で作った写し（rig.js の _extra）
   const isRed = id => { const b = id % 136; return b === 16 || b === 52 || b === 88; };
+  const isDoraTile = (id, d) => kindOf(id) === d || isRed(id); // d: 表ドラの種類。赤5もドラ（画面で光る牌。ui.js の isDora と同じ）
+  function shuffle(arr, rand) {
+    for (let i = arr.length - 1; i > 0; i--) { const j = rand(i + 1); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+    return arr;
+  }
   function countsOf(ids) {
     const c = new Array(34).fill(0);
     for (const t of ids) c[kindOf(t)]++;
@@ -54,10 +64,12 @@
 
   const LUCKS = [-3, -2, -1, 0, 1, 2, 3, 4];
   const SHANTENS = [0, 1, 2, 3, 4, 5]; // 配牌のシャンテン数として選べる値
+  const DORAS = [0, 1, 2, 3, 4, 5, 6, 7]; // 配牌ドラの枚数として選べる値（表ドラ4枚＋赤3枚まで。本人決定 2026-12-08）
+  const URAS = [0, 1, 2, 3, 4]; // 裏ドラの乗る枚数として選べる値（本人決定 2026-12-08）
   const THEMES = ["none", "tanyao", "honitsu", "chinitsu", "toitoi", "yakuhai"];
   const SUITS = ["auto", "m", "p", "s"];
 
-  function defaultSeat() { return { luck: 0, theme: "none", suit: "auto", guard: false, shanten: null, hand: [], draws: [], block: [] }; }
+  function defaultSeat() { return { luck: 0, theme: "none", suit: "auto", guard: false, shanten: null, hand: [], draws: [], block: [], dora: null, ura: null }; }
   function defaultConfig() {
     return { enabled: true, showToAll: false, seats: [defaultSeat(), defaultSeat(), defaultSeat(), defaultSeat()] };
   }
@@ -78,6 +90,8 @@
       if (SUITS.includes(src.suit)) dst.suit = src.suit;
       dst.guard = !!src.guard;
       if (SHANTENS.includes(src.shanten)) dst.shanten = src.shanten;
+      if (DORAS.includes(src.dora)) dst.dora = src.dora;
+      if (URAS.includes(src.ura)) dst.ura = src.ura;
       if (Array.isArray(src.hand)) dst.hand = src.hand.filter(validSpec).slice(0, 13);
       if (Array.isArray(src.draws)) dst.draws = src.draws.filter(validSpec).slice(0, 18);
       if (Array.isArray(src.block)) dst.block = src.block.filter(sp => validSpec(sp) && !MJ.isRed(sp)).filter((sp, i, a) => a.indexOf(sp) === i).slice(0, 34);
@@ -88,7 +102,8 @@
   function canBlock(cfg, spec) { return !MJ.isRed(spec) && !cfg.block.includes(spec); }
   /** その席に何か操作が入っているか。 */
   function seatActive(cfg) {
-    return cfg.luck !== 0 || cfg.theme !== "none" || cfg.guard || cfg.shanten !== null || cfg.hand.length > 0 || cfg.draws.length > 0 || cfg.block.length > 0;
+    return cfg.luck !== 0 || cfg.theme !== "none" || cfg.guard || cfg.shanten !== null || cfg.hand.length > 0 || cfg.draws.length > 0 || cfg.block.length > 0 ||
+      cfg.dora !== null || cfg.ura !== null;
   }
 
   class Rig {
@@ -100,6 +115,7 @@
       this.reserved = new Set(); // ツモの予約で取り置きした牌の id
       this.pool = null;
       this.extraSeq = 1; // 写しの番号の通し（136 × extraSeq + 元の番号）
+      this.preDora = null; // 配牌ドラの指定のために、配る前に決めた1枚目のドラ表示牌（firstDora で渡す）
     }
     /**
      * spec の写しの番号を作る（袋に残っていない牌を配牌の指定・ツモの予約で出すとき）。
@@ -157,6 +173,82 @@
     takeRandom(pool) {
       const f = this._free(pool);
       return this._takeId(pool, f[this._rand(f.length)]);
+    }
+    /** 局の1枚目のドラ表示牌（配牌ドラの指定で配る前に決めてあればそれ。無ければ takeRandom）。game.js の _flipDora が呼ぶ。 */
+    firstDora(pool) {
+      if (this.preDora === null) return this.takeRandom(pool);
+      const id = this.preDora;
+      this.preDora = null;
+      return id;
+    }
+    /**
+     * 配牌ドラの指定（wants: [{s, n, allow, blocked}]）に合わせられる1枚目のドラ表示牌を袋から決めて取る。
+     * 合わせられる = どの席も、先に手に入った牌（配牌の指定・役牌テーマ）のドラが n 枚以下で、足りない分のドラの牌が、その席のテーマ・出ない牌に合って袋に残る
+     * （全部の席の足りない分の合計も袋に残る）。合わせられる表示牌が無ければ、でたらめに取る。
+     */
+    _pickDora(game, wants) {
+      const pool = game.r.pool, free = this._free(pool);
+      const fits = cand => {
+        const d = MJ.doraOf(kindOf(cand));
+        let total = 0;
+        for (const { s, n, allow, blocked } of wants) {
+          const have = game.r.hands[s].filter(t => isDoraTile(t, d)).length;
+          if (have > n) return false;
+          const supply = free.filter(t => t !== cand && isDoraTile(t, d) && (!allow || allow(kindOf(t))) && !(blocked && blocked.has(kindOf(t)))).length;
+          if (supply < n - have) return false;
+          total += n - have;
+        }
+        return free.filter(t => t !== cand && isDoraTile(t, d)).length >= total;
+      };
+      const ok = free.filter(fits), list = ok.length ? ok : free;
+      return this._takeId(pool, list[this._rand(list.length)]);
+    }
+    /**
+     * 裏ドラの乗る枚数の指定（seats[].ura）: 立直して和了った席に合わせて、裏ドラ表示牌を袋から選び直す（game.js の _win が点数を数える前に呼ぶ）。
+     * info: _win の和了の情報（tsumo・tile。ロンの牌は手に足して数える）。和了った人が2人以上なら、指定のある最初の人（放銃者から近い順）に合わせる。
+     * 表示牌の枚数（カンで増えた分を含む）は変えず、乗る枚数の合計を合わせる（合わせられなければ、いちばん近い枚数）。
+     */
+    fixUra(game, winners, info) {
+      if (!this.config.enabled) return;
+      const r = game.r;
+      const w = winners.find(s => r.riichi[s] && this.config.seats[s].ura !== null);
+      if (w === undefined || !r.uraInd.length) return;
+      const want = this.config.seats[w].ura;
+      const tiles = r.hands[w].concat(info.tsumo ? [] : [info.tile]);
+      for (const m of r.melds[w]) tiles.push(...m.tiles); // 立直のあとの暗槓
+      const have = countsOf(tiles);
+      const pool = r.pool;
+      pool.push(...r.uraInd); // 前の表示牌を袋へ戻してから選び直す
+      const slots = r.uraInd.length;
+      // 表示牌になれる牌を「乗る枚数」ごとに分け、枚数の組を小さい順にたどって、合計が want にいちばん近い組を探す
+      const byVal = new Map();
+      for (const t of pool) {
+        const v = have[MJ.doraOf(kindOf(t))];
+        if (!byVal.has(v)) byVal.set(v, []);
+        byVal.get(v).push(t);
+      }
+      const vals = [...byVal.keys()].sort((a, b) => a - b), used = new Map(), pick = [];
+      let best = null, gap = Infinity, bestSum = -1;
+      const dfs = (from, sum) => {
+        if (pick.length === slots) {
+          // ちょうどにできなければいちばん近い枚数。近い枚数が2つあれば多いほう（接待なので少なく外さない。Claude の判断 2026-12-08）
+          const d = Math.abs(sum - want);
+          if (d < gap || (d === gap && sum > bestSum)) { gap = d; bestSum = sum; best = pick.slice(); }
+          return;
+        }
+        for (let i = from; i < vals.length && gap > 0; i++) {
+          const v = vals[i], u = used.get(v) || 0;
+          if (u >= byVal.get(v).length) continue;
+          used.set(v, u + 1); pick.push(v);
+          dfs(i, sum + v);
+          pick.pop(); used.set(v, u);
+        }
+      };
+      dfs(0, 0);
+      r.uraInd = shuffle(best, n => this._rand(n)).map(v => {
+        const arr = byVal.get(v), id = arr.splice(this._rand(arr.length), 1)[0];
+        return this._takeId(pool, id);
+      });
     }
     get active() { return this.config.enabled && this.config.seats.some(seatActive); }
 
@@ -229,6 +321,11 @@
           for (let n = 0; n < 2; n++) r.hands[s].push(this._takeId(pool, this._free(pool).find(t => kindOf(t) === k)));
         }
       }
+      // 配牌ドラの指定があれば、配る前に1枚目のドラ表示牌を決める（指定が無ければ今までどおり配ったあとに抽選。乱数の順を変えないため）
+      this.preDora = null;
+      const wants = on ? [0, 1, 2, 3].filter(s => cfgs[s].dora !== null).map(s => ({ s, n: cfgs[s].dora, allow: this._allow(s), blocked: this._blocked(s) })) : [];
+      if (wants.length) this.preDora = this._pickDora(game, wants);
+      const dk = this.preDora === null ? null : MJ.doraOf(kindOf(this.preDora));
       // 3. 残りを配る。運の良い席から先に選ばせる
       const order = [0, 1, 2, 3].sort((a, b) => (on ? cfgs[b].luck - cfgs[a].luck : 0) || a - b);
       for (const s of order) {
@@ -239,9 +336,11 @@
         const allow = on ? this._allow(s) : null, blocked = this._blocked(s);
         const fit = on && cfg.shanten !== null; // 近さの指定があるときは、選び直しをしない
         const tries = fit ? 1 : LUCK[luck].tries;
+        // 配牌ドラ: 抜き出す牌のうちドラの牌を何枚にするか（先に手に入った分を引く）。近さの指定で入れ替えるときもドラかどうかを保つ
+        const dora = on && cfg.dora !== null && dk !== null ? { d: dk, n: Math.max(0, cfg.dora - r.hands[s].filter(t => isDoraTile(t, dk)).length) } : null;
         let best = null, bestScore = 0;
         for (let t = 0; t < tries; t++) {
-          const sample = this._sample(pool, need, allow, blocked);
+          const sample = this._sample(pool, need, allow, blocked, dora);
           if (tries === 1) { best = sample; break; }
           const c = countsOf(r.hands[s].concat(sample));
           let score;
@@ -256,8 +355,8 @@
           // 抜き出す候補を作り直しながら、指定の近さになるまで試す（届かなければ、いちばん近かった形）
           let gap = 99;
           for (let t = 0; t < FIT_TRIES && gap > 0; t++) {
-            const f = this._fitShanten(pool, r.hands[s], t === 0 ? best : this._sample(pool, need, allow, blocked), cfg.shanten,
-              k => (!allow || allow(k)) && !(blocked && blocked.has(k)));
+            const f = this._fitShanten(pool, r.hands[s], t === 0 ? best : this._sample(pool, need, allow, blocked, dora), cfg.shanten,
+              k => (!allow || allow(k)) && !(blocked && blocked.has(k)), dora ? id => isDoraTile(id, dora.d) : null);
             if (Math.abs(f.shanten - cfg.shanten) < gap) { gap = Math.abs(f.shanten - cfg.shanten); best = f.ids; }
           }
         }
@@ -268,26 +367,29 @@
      * 配牌のシャンテン数の指定: 抜き出す候補 sample の牌を1枚ずつ袋の牌と入れ替えて、fixed（指定の配牌など、もう手にある牌）と
      * 合わせた手のシャンテン数を target に近づける（袋は変えない）。入れ替える先が無くなったら、そこまでの形で返す。
      * 返すのは {ids: 抜き出す牌, shanten: fixed と合わせた手のシャンテン数}。
+     * isD（配牌ドラの指定があるとき）: 牌がドラか。ドラの牌はドラの牌とだけ、ドラでない牌はドラでない牌とだけ入れ替える（ドラの枚数を変えない）。
      */
-    _fitShanten(pool, fixed, sample, target, allow) {
+    _fitShanten(pool, fixed, sample, target, allow, isD) {
       const out = sample.slice();
       const c = countsOf(fixed.concat(out));
+      const side = t => (isD ? (isD(t) ? 1 : 0) : 0);
       let s = MJ.shanten(c, 0);
       for (let step = 0; step < 16 && s !== target; step++) {
         const want = s > target ? s - 1 : s + 1;
-        const used = new Set(out), avail = new Map(); // 入れられる牌（種類ごとに1枚）
+        const used = new Set(out), avail = new Map(); // 入れられる牌（種類ごとに1枚。isD があれば、種類とドラかどうかごとに1枚）
         for (const t of this._free(pool)) {
-          const k = kindOf(t);
-          if (!used.has(t) && !avail.has(k) && (!allow || allow(k))) avail.set(k, t);
+          const k = kindOf(t), key = k * 2 + side(t);
+          if (!used.has(t) && !avail.has(key) && (!allow || allow(k))) avail.set(key, t);
         }
         const moves = [], tried = new Set();
         for (let i = 0; i < out.length; i++) {
-          const ko = kindOf(out[i]);
-          if (tried.has(ko)) continue;
-          tried.add(ko);
+          const ko = kindOf(out[i]), so = side(out[i]);
+          if (tried.has(ko * 2 + so)) continue;
+          tried.add(ko * 2 + so);
           c[ko]--;
-          for (const [ki, id] of avail) {
-            if (ki === ko || c[ki] >= 4) continue;
+          for (const [key, id] of avail) {
+            const ki = key >> 1;
+            if (ki === ko || c[ki] >= 4 || (key & 1) !== so) continue;
             c[ki]++;
             if (MJ.shanten(c, 0) === want) moves.push([i, id]);
             c[ki]--;
@@ -306,20 +408,32 @@
     /**
      * 袋から need 枚を抜き出す候補を作る（袋は変えない）。allow に合い blocked に無い牌で足りなければ、blocked に無い牌、
      * それでも足りなければ残りの牌から。
+     * dora（配牌ドラの指定 {d: ドラの種類, n: 枚数}）: 先にドラの牌を n 枚（allow に合い blocked に無い牌から。足りなければそこまで）、
+     * 残りをドラでない牌から同じ順で選ぶ（ドラでない牌で足りないときだけ、ドラの牌も使う）。
      */
-    _sample(pool, need, allow, blocked) {
+    _sample(pool, need, allow, blocked, dora) {
       const free = this._free(pool);
       const ok = t => !(blocked && blocked.has(kindOf(t)));
-      const src = free.filter(t => ok(t) && (!allow || allow(kindOf(t))));
       const out = [];
-      const drawFrom = arr => {
-        while (out.length < need && arr.length) {
+      const drawFrom = (arr, upto = need) => {
+        while (out.length < upto && arr.length) {
           const i = this._rand(arr.length);
           out.push(arr[i]);
           arr[i] = arr[arr.length - 1];
           arr.pop();
         }
       };
+      if (dora) {
+        const isD = t => isDoraTile(t, dora.d), fits = t => ok(t) && (!allow || allow(kindOf(t)));
+        drawFrom(free.filter(t => isD(t) && fits(t)), Math.min(need, dora.n));
+        const rest = t => !isD(t) && !out.includes(t);
+        drawFrom(free.filter(t => rest(t) && fits(t)));
+        if (out.length < need && blocked) drawFrom(free.filter(t => rest(t) && ok(t)));
+        if (out.length < need) drawFrom(free.filter(rest));
+        if (out.length < need) drawFrom(free.filter(t => !out.includes(t)));
+        return out;
+      }
+      const src = free.filter(t => ok(t) && (!allow || allow(kindOf(t))));
       drawFrom(src);
       if (out.length < need && blocked) drawFrom(this._free(pool).filter(t => ok(t) && !out.includes(t)));
       if (out.length < need) drawFrom(this._free(pool).filter(t => !out.includes(t)));
@@ -406,6 +520,8 @@
   Rig.LUCK = LUCK;
   Rig.LUCK_RATE = LUCK_RATE;
   Rig.SHANTENS = SHANTENS;
+  Rig.DORAS = DORAS;
+  Rig.URAS = URAS;
   Rig.THEMES = THEMES;
   Rig.SUITS = SUITS;
   return Rig;

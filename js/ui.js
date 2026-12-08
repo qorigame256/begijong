@@ -176,6 +176,10 @@
             ${needSuit ? `<select data-k="suit">${Rig.SUITS.map(t => `<option value="${t}" ${c.suit === t ? "selected" : ""}>${SUIT_LABEL[t]}</option>`).join("")}</select>` : ""}
             <label class="chk"><input type="checkbox" data-k="guard" ${c.guard ? "checked" : ""}>放銃しにくく</label>
           </div>
+          <div class="row"><span class="lab">ドラ</span>
+            <select data-k="dora"><option value="">配牌ドラ おまかせ</option>${Rig.DORAS.map(n => `<option value="${n}" ${c.dora === n ? "selected" : ""}>配牌ドラ ${n}枚</option>`).join("")}</select>
+            <select data-k="ura"><option value="">裏ドラ おまかせ</option>${Rig.URAS.map(n => `<option value="${n}" ${c.ura === n ? "selected" : ""}>裏ドラ ${n}枚</option>`).join("")}</select>
+          </div>
           ${row("hand", "配牌")}
           ${row("draws", "ツモ")}
           ${row("block", "出ない")}
@@ -205,7 +209,7 @@
       const cfg = settings.rig;
       const rt = e.target.closest("[data-rates]");
       if (rt) { rates = rt.dataset.rates === "toggle" ? !rates : false; return draw(); }
-      // 4席の運・役・放銃しにくく・配牌・ツモ・出ない牌・配牌の近さを初期値へ戻す（本人の注文 2026-12-01）。「使う」「ほかの参加者にも見せる」は残す
+      // 4席の運・役・放銃しにくく・配牌・ツモ・出ない牌・配牌の近さ・配牌ドラ・裏ドラを初期値へ戻す（本人の注文 2026-12-01）。「使う」「ほかの参加者にも見せる」は残す
       if (e.target.closest("[data-reset]")) {
         if (!confirm("4人分の牌操作（運・役・配牌・ツモ・出ない牌など）を初期値に戻します。")) return;
         cfg.seats = Rig.defaultConfig().seats;
@@ -246,7 +250,7 @@
       const seatEl = el.closest(".rig-seat");
       if (!seatEl || !el.dataset.k) return;
       const c = cfg.seats[+seatEl.dataset.seat];
-      if (el.dataset.k === "shanten") c.shanten = el.value === "" ? null : +el.value;
+      if (["shanten", "dora", "ura"].includes(el.dataset.k)) c[el.dataset.k] = el.value === "" ? null : +el.value; // 「おまかせ」は null
       else c[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value;
       changed();
     });
@@ -560,6 +564,11 @@
   }
 
   // ---------- 盤面を描く ----------
+  /**
+   * くり返す動き（ドラの光など）を、作り直しても続きから動かす（style.css の --sync）。中身を作り直す直前に、その入れ物へ入れる。
+   * 盤面のほか、マウスが乗るたびに描き直す振り返り・何切る問題の板も使う（入れないと、牌に触れ直すたびにドラの光が最初に戻ってちかちかする）。
+   */
+  function syncLoops(el) { el.style.setProperty("--sync", `${-Math.round(performance.now())}ms`); }
   function render() {
     if (!v || !v.hand) { board.innerHTML = '<div class="felt"></div>'; fxQ = []; return; }
     // マウスが乗っていた手牌が無くなっていたら（切った・鳴いた）、乗っていない扱いに戻す
@@ -568,8 +577,7 @@
     let h = '<div class="felt"></div>' + centerHtml();
     for (let pos = 0; pos < 4; pos++) h += seatHtml((ME + pos) % 4, pos, dora);
     h += `<div class="assist">${assistInner()}</div>` + callNoteHtml() + actionsHtml();
-    // くり返す動き（ドラの光など）を、作り直しても続きから動かす（style.css の --sync）
-    board.style.setProperty("--sync", `${-Math.round(performance.now())}ms`);
+    syncLoops(board);
     const fxb = fxQ.length ? fxBefore() : null;
     board.innerHTML = h;
     if (fxb) fxAfter(fxb);
@@ -1624,6 +1632,42 @@
     };
     return [3, 2, 1].map(pos => seatLine((me + pos) % 4, SEAT_LABEL[pos])).join("") + seatLine(me, SEAT_LABEL[0]);
   }
+  /**
+   * 何切る問題の盤面（本人の注文 2026-12-08「対局中と同じように相手の捨て牌を河に並べる」。仕様書 6.13章）。
+   * 対局中の卓（render の centerHtml・seatHtml）と同じ部品と置き方（.center・.seat.posN・.river・.plate・.melds）で、卓の中ほど（14u〜86u）だけを切り取って描く。
+   * 手牌は盤面の下に別に並べる（押して答える。drawDrill）。相手の手（裏の牌）と名前は描かない。長さの単位は .dr-table の幅から決める（style.css）。
+   */
+  function drTableHtml(sv, dc) {
+    const me = sv.seat;
+    const doraTiles = Array.from({ length: 5 }, (_, i) => (i < sv.doraInd.length ? tile(sv.doraInd[i]) : back())).join("");
+    const center = `<div class="center"><div class="core">
+      <div class="round">${roundName(sv)}</div>
+      <div class="sub">${sv.honba}本場　供託 ${sv.kyotaku}</div>
+      <div class="dora">${doraTiles}</div>
+      <div class="sub">残り ${sv.liveLeft}</div>
+    </div></div>`;
+    const seat = (s, pos) => {
+      const rv = sv.rivers[s], cells = [];
+      let side = false;
+      rv.forEach((e, i) => {
+        if (e.riichi) side = true; // 宣言牌が鳴かれたら、次の牌を横にする（riverHtml と同じ）
+        if (e.called) return;
+        const last = !!sv.last && sv.last.type === "discard" && sv.last.seat === s && i === rv.length - 1;
+        cells.push(tile(e.id, (side ? "side " : "") + (last ? "last " : "") + (e.tsumogiri ? "tg" : "") + dc(e.id)));
+        side = false;
+      });
+      const rows = [cells.slice(0, 6), cells.slice(6, 12), cells.slice(12)];
+      return `<div class="seat pos${pos}">
+        <div class="river">${rows.map(r => `<div class="row">${r.join("")}</div>`).join("")}</div>
+        <div class="plate ${s === sv.oya ? "oya" : ""} ${s === me ? "turn" : ""}"><span class="wind">${WIND[(s - sv.oya + 4) % 4]}</span><span class="score">${sv.scores[s]}</span></div>
+        <div class="stick-slot"></div>${sv.riichi[s] ? '<div class="stick"></div>' : ""}
+        <div class="melds">${sv.melds[s].map(m => meldHtml(m, s)).join("")}</div>
+      </div>`;
+    };
+    let seats = "";
+    for (let pos = 0; pos < 4; pos++) seats += seat((me + pos) % 4, pos);
+    return `<div class="dr-table"><div class="dr-full"><div class="felt"></div>${center}${seats}</div></div>`;
+  }
   /** 場面の手牌（とツモ牌）。答えたあと（振り返り・答えた何切る問題）は、切った牌を目立たせ、牌に触れると表のその牌の行を選ぶ。 */
   function rvHandHtml(sc, dc) {
     const sv = sc.view;
@@ -1751,6 +1795,7 @@
     // 期待値の計算が終わると描き直すので、メモを書いている途中なら入力の位置を戻す
     const a = document.activeElement, typing = a && a.matches && a.matches("#reviewBody [data-rv-memo]");
     const caret = typing ? [a.selectionStart, a.selectionEnd, a.scrollTop] : null;
+    syncLoops($("#reviewBody")); // マウスが行・牌に乗るたびに描き直すので
     $("#reviewBody").innerHTML = h;
     const m = typing && $("#reviewBody [data-rv-memo]");
     if (m) { m.focus(); m.setSelectionRange(caret[0], caret[1]); m.scrollTop = caret[2]; }
@@ -1814,20 +1859,27 @@
   $("#reviewClose").addEventListener("click", () => closeReview());
 
   // ---------- 何切る問題（仕様書 6.13章）。問題は drill.js を drill-worker.js（裏の Worker）で作る。成績は板を開いている間だけ ----------
-  const DRILL_LABEL = { easy: "やさしい", normal: "ふつう", hard: "むずかしい" };
+  const DRILL_LABEL = { easy: "やさしい", normal: "ふつう", hard: "むずかしい", irregular: "変則手" };
   // sc: いまの問題の場面（振り返りの場面と同じ形。答える前は cut が null）、grade: Drill.grade の答え、ok: 正解したか
   // next: 先に作っておく次の問題 {level, promise}、token: 問題を替えるたびに増やす（古い答え・ヒントを捨てる）、failed: 作れなかった
   const dr = { sc: null, grade: null, ok: false, sel: null, solved: 0, right: 0, next: null, token: 0, seq: 0, failed: false };
   let drWorker = null;
-  /** 問題を1つ作る → {view, level, seat, log} | null。Worker が使えなければ、この画面で作る。 */
+  // URL の ?seed=<数> で、問題の乱数も固定する（確かめる用。作る順に seed, seed+1, …）
+  const drSeed = PARAMS.has("seed") ? +PARAMS.get("seed") : null;
+  /**
+   * 問題を1つ作る → {view, level, seat, form, log} | null。Worker が使えなければ、この画面で作る
+   * （そのときは期待値の計算 mj_engine.js を読めない（calc.js の MJ を上書きする）ので、むずかしいの evClash の場面を外さない）。
+   */
   function drillFetch(level) {
     if (!drWorker && typeof Worker !== "undefined") {
       try { drWorker = new Worker("js/drill-worker.js"); } catch (e) { drWorker = null; }
     }
+    const seed = drSeed === null ? undefined : drSeed + dr.seq;
     if (!drWorker) {
+      dr.seq++;
       try {
-        const p = Drill.make({ level, Mortal: mortalOk ? Mortal : null });
-        return Promise.resolve(p && { view: p.view, level: p.level, seat: p.seat, log: p.log });
+        const p = Drill.make({ level, seed, Mortal: mortalOk ? Mortal : null });
+        return Promise.resolve(p && { view: p.view, level: p.level, seat: p.seat, form: p.form, log: p.log });
       } catch (e) { console.error(e); return Promise.resolve(null); }
     }
     const w = drWorker, id = ++dr.seq;
@@ -1837,7 +1889,7 @@
       const fail = () => done(null);
       w.addEventListener("message", on);
       w.addEventListener("error", fail);
-      w.postMessage({ id, level, mortal: mortalOk });
+      w.postMessage({ id, level, seed, mortal: mortalOk });
     });
   }
   function openDrill() {
@@ -1859,7 +1911,7 @@
     dr.sc = null; dr.failed = false; dr.sel = null;
     const pr = dr.next && dr.next.level === level ? dr.next.promise : drillFetch(level);
     dr.next = null;
-    drawDrill();
+    drawDrill(); // 「問題を作っています」で板が短くなるので、答えたときに下へ送った板（drillAnswer）は上へ戻る
     pr.then(p => {
       if (token !== dr.token) return;
       if (!p) { dr.failed = true; return drawDrill(); }
@@ -1867,8 +1919,9 @@
     });
   }
   function drillShow(p, token) {
-    const sc = { n: 0, view: p.view, cut: null, riichi: false, ai: null, aiRiichi: null, aiBest: null, aiGap: null, memo: "", others: null, marked: false, check: null };
-    dr.sc = sc; dr.grade = Drill.grade(p.view); dr.ok = false;
+    // form: 変則手の狙う形（表のシャンテン数と受け入れを、その形だけで数える。Review.rows が見る）
+    const sc = { n: 0, view: p.view, cut: null, riichi: false, ai: null, aiRiichi: null, aiBest: null, aiGap: null, memo: "", others: null, marked: false, check: null, form: p.form || null };
+    dr.sc = sc; dr.grade = Drill.grade(p.view, sc.form); dr.ok = false;
     startRvEv(sc, dr.grade ? dr.grade.rows : []); // 期待値は答える前から裏で計算しておく（出すのは答えたあと）
     if (p.log && mortalOk) {
       Mortal.hint(mortalCl, p.log, p.view).then(h => {
@@ -1890,11 +1943,15 @@
     if (dr.ok) dr.right++;
     Sound.se("discard");
     drawDrill();
+    // 盤面が大きいので、答え（正解・不正解の札と表）は板の下へはみ出す。手牌を板の上の端まで送って、答えを見せる（盤面は戻せば見える）
+    const hand = $("#drillBody .rv-hand");
+    if (hand) hand.scrollIntoView({ block: "start", behavior: "smooth" });
   }
   function drawDrill() {
     const sc = dr.sc, answered = !!sc && sc.cut !== null;
     const lv = `<span class="seg dr-lv">${Drill.LEVELS.map(l => `<button type="button" data-dr-lv="${l}" class="${l === settings.drill ? "on" : ""}">${DRILL_LABEL[l]}</button>`).join("")}</span>`;
     const head = `<div class="as-head rv-head"><span class="ttl">何切る問題</span>${lv}
+      ${sc ? `<span class="dr-nth">この局の${sc.view.rivers[sc.view.seat].length + 1}打目</span>` : ""}
       ${dr.solved ? `<span class="dr-score">${dr.solved}問中${dr.right}問正解</span>` : ""}
       <button type="button" class="pill dr-next" data-dr-next ${sc ? "" : "disabled"}>次の問題</button></div>`;
     let body;
@@ -1908,12 +1965,18 @@
         // 外れたら正解の牌を、当たったら同じ受け入れのほかの正解の牌を並べる
         const rows = Review.rows(sc), okRows = rows.filter(r => dr.grade.correct.includes(r.key) && !(dr.ok && r.cut));
         const list = !okRows.length ? "" : `<span class="lab">${dr.ok ? "ほかの正解" : "正解は"}</span>${okRows.map(r => tileBy(r.k, r.red)).join("")}`;
-        after = `<div class="dr-verdict ${dr.ok ? "ok" : "ng"}"><b>${dr.ok ? "正解" : "不正解"}</b>${list}</div>
+        // 変則手は、狙う形の名前を答えたあとに出す（本人決定 2026-12-08。表はその形で数えている）
+        const form = sc.form ? `<span class="dr-form"><span class="lab">狙う形</span><i>${Drill.FORM_LABEL[Drill.formFamily(sc.form)]}</i></span>` : "";
+        // 「次の問題」は札の横にも置く（答えると板を手牌まで送るので、見出しのボタンは画面の外へ出る。本人の注文 2026-12-08）
+        after = `<div class="dr-verdict ${dr.ok ? "ok" : "ng"}"><b>${dr.ok ? "正解" : "不正解"}</b>${form}${list}
+            <button type="button" class="bigbtn small" data-dr-next>次の問題</button></div>
           ${rvTableHtml(sc, rows, dr.sel, dr.grade.correct)}`;
       }
-      body = `${rvInfoHtml(sv)}<div class="rv-board">${rvBoardHtml(sc, dc)}</div>
+      // 局・ドラ表示・残りは盤面の中央の四角に出す（対局中と同じ）。何打目は見出しの行
+      body = `${drTableHtml(sv, dc)}
         <div class="rv-hand ${answered ? "" : "dr-ask"}">${hand}</div>${after}`;
     }
+    syncLoops($("#drillBody"));
     $("#drillBody").innerHTML = head + body;
   }
   $("#drillBody").addEventListener("click", e => {

@@ -27,6 +27,7 @@
  *   Assist.callRows(view) → 鳴きの問いの答え方ごとの表（振り返り用。形は関数の上のコメント）。
  *   Assist.yakuInfo(役名) → [読み, 一言の説明]。
  *   Assist.handState(手牌の id, 副露の数) → {shanten, waits: [待ちの種類]}（振り返りの相手の手。形だけを見る。上のコメントのとおり view の外の手を渡す唯一の関数）。
+ *   Assist.formShanten(form, 枚数[34]) → 変則手の形（Assist.FORMS の1つ）だけで数えたシャンテン数。Assist.analyze(view, form) は切る牌ごとの表をその形で数える（何切る問題の変則手）。
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./calc.js"));
@@ -53,6 +54,78 @@
       for (let k = 0; k < 34; k++) { c[k]++; if (MJ.shanten(c, nm) === -1) waits.push(k); c[k]--; }
     }
     return { shanten, waits };
+  }
+
+  // ---------- 変則手の形（何切る問題の「変則手」。仕様書 6.13章） ----------
+  // FORMS の形だけで数えたシャンテン数（formShanten）。副露の無い手だけ（何切る問題は鳴いた手を出さない）。
+  //   chiitoi: 七対子。kokushi: 国士無双。honitsu-m / -p / -s: その色の数牌と字牌だけで作る4面子1雀頭（混一色。清一色も入る）。
+  //   chanta: 4面子1雀頭のどれにも 1・9・字牌が入る形（混全帯幺九。123・789 の順子と、1・9・字牌の刻子・雀頭）。
+  const FORMS = ["chiitoi", "kokushi", "honitsu-m", "honitsu-p", "honitsu-s", "chanta"];
+  const yaochu = k => k >= 27 || k % 9 === 0 || k % 9 === 8;
+  // use: 使える牌、seq(k): k から始まる順子を作れる、trip: 刻子を作れる、pair: 雀頭にできる
+  const FORM_RULE = {
+    chanta: { use: k => k >= 27 || [0, 1, 2, 6, 7, 8].includes(k % 9), seq: k => k >= 0 && k < 27 && (k % 9 === 0 || k % 9 === 6), trip: yaochu, pair: yaochu },
+  };
+  ["m", "p", "s"].forEach((s, i) => {
+    const use = k => k >= 27 || ((k / 9) | 0) === i;
+    FORM_RULE["honitsu-" + s] = { use, seq: k => k >= 0 && k < 27 && ((k / 9) | 0) === i && k % 9 <= 6, trip: use, pair: use };
+  });
+  const formMemo = new Map();
+  const FORM_MEMO_MAX = 200000;
+  /**
+   * 使える牌と面子が限られた4面子1雀頭のシャンテン数（rule は FORM_RULE の1つ。c は手の中の枚数で、変えずに返す）。
+   * 面子・塔子・雀頭の取り方を全部たどる。使えない牌は、引いた牌と入れ替えて捨てる分として数える
+   * （ふつうの数え方は余った牌を雀頭や面子の種にできるとみなすので、使えない牌しか余っていない手を1つ近く数えてしまう。
+   *   例: 混一色で、4面子と他の色の牌1枚の13枚は、他の色の牌の単騎なので混一色では聴牌でない）。
+   * 種にできるのは、使える牌のうち面子・塔子・雀頭に入らなかった牌（雀頭の種は rule.pair の牌だけ）。
+   */
+  function ruleShanten(c, rule) {
+    const w = c.slice();
+    let best = Infinity; // ふつうの数え方の上限 8 は、使えない牌が多いと超える（13枚とも使えなければ 13）
+    function dfs(i, m, t, p, iso, isoPair) {
+      while (i < 34 && (w[i] === 0 || !rule.use(i))) i++;
+      if (i === 34) {
+        const slots = 4 - m, tc = Math.min(t, slots), empty = slots - tc, pairSlot = p ? 0 : 1;
+        const seeds = Math.min(iso, empty + (pairSlot && isoPair ? 1 : 0));
+        const s = 3 * empty + tc + 2 * pairSlot - seeds - 1;
+        if (s < best) best = s;
+        return;
+      }
+      const num = i < 27, r = i % 9;
+      if (m < 4) {
+        if (w[i] >= 3 && rule.trip(i)) { w[i] -= 3; dfs(i, m + 1, t, p, iso, isoPair); w[i] += 3; }
+        if (num && r <= 6 && w[i + 1] && w[i + 2] && rule.seq(i)) { w[i]--; w[i + 1]--; w[i + 2]--; dfs(i, m + 1, t, p, iso, isoPair); w[i]++; w[i + 1]++; w[i + 2]++; }
+      }
+      if (w[i] >= 2) {
+        w[i] -= 2;
+        if (!p && rule.pair(i)) dfs(i, m, t, 1, iso, isoPair);
+        if (m + t < 4 && rule.trip(i)) dfs(i, m, t + 1, p, iso, isoPair);
+        w[i] += 2;
+      }
+      if (m + t < 4 && num) {
+        // 2枚の順子の塔子は、引けば作れる順子が rule にあるときだけ（例: チャンタの 23 は 123、34 は無い）
+        if (r <= 7 && w[i + 1] && ((r >= 1 && rule.seq(i - 1)) || rule.seq(i))) { w[i]--; w[i + 1]--; dfs(i, m, t + 1, p, iso, isoPair); w[i]++; w[i + 1]++; }
+        if (r <= 6 && w[i + 2] && rule.seq(i)) { w[i]--; w[i + 2]--; dfs(i, m, t + 1, p, iso, isoPair); w[i]++; w[i + 2]++; }
+      }
+      w[i]--; dfs(i, m, t, p, iso + 1, isoPair + (rule.pair(i) ? 1 : 0)); w[i]++; // この1枚は面子に入れない（種として残す）
+    }
+    dfs(0, 0, 0, 0, 0, 0);
+    return best;
+  }
+  /** form（FORMS の1つ）の形だけで数えたシャンテン数。c は手の中の枚数（13枚でも14枚でも。14枚ならいちばん良い切り方をしたあとの数）。 */
+  function formShanten(form, c) {
+    if (form === "chiitoi") return MJ.chiitoiShanten(c);
+    if (form === "kokushi") return MJ.kokushiShanten(c);
+    const rule = FORM_RULE[form];
+    if (!rule) throw new Error("知らない形: " + form);
+    const key = form + ":" + c.join("");
+    let s = formMemo.get(key);
+    if (s === undefined) {
+      if (formMemo.size >= FORM_MEMO_MAX) formMemo.clear();
+      s = ruleShanten(c, rule);
+      formMemo.set(key, s);
+    }
+    return s;
   }
 
   // 「狙える役」に出す目安（Claude が置いた値。2026-12-07 に本人が確定。仕様書 6章）。
@@ -339,10 +412,13 @@
   const evKey = (k, red) => k * 2 + (red ? 1 : 0);
 
   // ---------- まとめ ----------
-  function analyze(view) {
+  /** form（FORMS の1つ。省くとふつうの数え方）: 切る牌ごとのシャンテン数と進む牌（discards）を、その形だけで数える（何切る問題の変則手。副露の無い手だけ）。 */
+  function analyze(view, form) {
     if (!view || !view.hand || view.phase === "roundEnd" || view.phase === "gameEnd") return null;
     const seat = view.seat, ids = ownIds(view), ms = view.melds[seat];
     const melds = calcMelds(ms), nm = melds.length;
+    if (form && nm) return null;
+    const sh = form ? cc => formShanten(form, cc) : cc => MJ.shanten(cc, nm);
     const c = countsOf(ids), vis = visibleCounts(view), river = riverSet(view);
     const ctx = ctxOf(view, myRiichi(view));
     const turn = ids.length % 3 === 2;
@@ -357,13 +433,13 @@
         const k = kindOf(id), key = k * 2 + (isRed(id) ? 1 : 0);
         if (!memo.has(key)) {
           c[k]--;
-          const s = MJ.shanten(c, nm);
+          const s = sh(c);
           const uke = [];
           let total = 0;
           for (let j = 0; j < 34; j++) {
             if (c[j] >= 4) continue;
             c[j]++;
-            const better = MJ.shanten(c, nm) < s;
+            const better = sh(c) < s;
             c[j]--;
             if (!better) continue;
             const left = Math.max(0, 4 - vis[j]);
@@ -371,7 +447,7 @@
             total += left;
           }
           let tenpai = null;
-          if (s === 0) {
+          if (s === 0 && !form) { // 形で数えるとき（何切る問題の表）は待ちの点数を使わない
             const rv = new Set(river);
             rv.add(k);
             tenpai = tenpaiInfo(c, melds, akaOf(ids, ms) - (isRed(id) ? 1 : 0), ctx, vis, rv);
@@ -599,5 +675,5 @@
     return rows;
   }
 
-  return { analyze, handState, tenpaiAfter, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, evKey, yakuInfo, YAKU, CHANCE };
+  return { analyze, handState, formShanten, FORMS, tenpaiAfter, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, evKey, yakuInfo, YAKU, CHANCE };
 });

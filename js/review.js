@@ -28,6 +28,7 @@
  *   Review.memoText(何でも) → メモに残す形の文字列（MEMO_MAX 文字まで）
  *   Review.rows(scene) → 表の行 [{key, id, k, red, shanten, total, uke, keep, cut, ai}]（切ったあとのシャンテン数の小さい順 → 受け入れの多い順）
  *     ai = Mortal の順位 1〜3（無ければ 0）。期待値は ui.js が Worker で計算して key（Assist.evKey）で突き合わせる。
+ *     場面に form（何切る問題の変則手の形。Assist.FORMS）があれば、シャンテン数と受け入れをその形だけで数える（振り返りの場面には無い）。
  *   Review.mpsz(view) → 手牌（とツモ牌）の mpsz 形式の文字列（「牌姿をコピー」に使う）
  */
 (function (root, factory) {
@@ -214,7 +215,7 @@
 
   function rows(sc) {
     if (sc.kind === "call") return [];
-    const a = Assist.analyze(sc.view);
+    const a = Assist.analyze(sc.view, sc.form || null);
     if (!a || !a.discards) return [];
     const byKey = new Map();
     for (const [id, d] of a.discards) {

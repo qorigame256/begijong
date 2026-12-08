@@ -863,7 +863,29 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 .dr-verdict.ng b { background: rgba(0, 0, 0, .3); border: 1px solid #ff9f8f; color: #ffb4a6; }
 .dr-verdict .lab { font-size: 13px; color: #a9b8b2; }
 .dr-verdict .tile { --w: 2.8; }
+.dr-verdict .bigbtn { margin-left: 18px; }
+.dr-form { display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; }
+.dr-form i { font-style: normal; font-size: 15px; font-weight: 700; padding: 2px 12px; border-radius: 99px; border: 1px solid rgba(216, 181, 106, .6); color: #f3dc98; } /* 札の横の「次の問題」（本人が見本 C を選択 2026-12-08。「閉じる」と同じ金のボタン） */
 .rv-table .dr-ok { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #3f8f5a; color: #effff3; font-weight: 700; }
+.dr-nth { font-size: 13px; color: #a9b8b2; }
+/* 何切る問題の盤面（本人の注文 2026-12-08。ui.js の drTableHtml）: 対局中の卓（100u 四方）を .dr-full にそのまま組み、.dr-table の窓で 14u〜86u（72u 四方）だけを見せる。
+   u は窓の幅の 1/72（container query の cqw。窓の幅が決まれば盤面の大きさが決まる）。卓の部品の置き方は上の「卓」の節のまま使う。
+   窓に入れるもの: 河（中央から 30u まで。3列目が7枚でも 65u）・最後の捨て牌の三角・副露（下の .melds で 81u〜85u）。窓を狭めるときはこれが切れないか見る */
+.dr-table {
+  position: relative; overflow: hidden; container-type: inline-size;
+  width: clamp(300px, calc(var(--vh) * 100 - 320px), 540px); max-width: 100%; aspect-ratio: 1; margin: 0 auto;
+  border-radius: 16px;
+}
+.dr-table::after { /* 窓の縁: 細い金の線と内側の影（卓の布の縁の代わり） */
+  content: ""; position: absolute; inset: 0; z-index: 5; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(216, 181, 106, .55), inset 0 0 28px rgba(0, 0, 0, .55);
+}
+.dr-full { --u: calc(100cqw / 72); position: absolute; left: calc(var(--u) * -14); top: calc(var(--u) * -14); width: calc(var(--u) * 100); height: calc(var(--u) * 100); }
+.dr-table .center, .dr-table .plate { cursor: default; }
+/* 副露は卓の端（手牌の横）でなく、河のすぐ外側（その人から見て河の右下。河の3列目の終わり 80u の外の 81u〜85u）に置く。
+   右の端を 72u にして、4つ鳴いても（約 44u）隣の席の副露の置き場に届かない */
+.dr-table .seat .melds { right: calc(var(--u) * 28); bottom: calc(var(--u) * 15); }
+.drill .rv-hand { scroll-margin-top: 16px; } /* 答えたあと手牌を板の上の端へ送るとき（ui.js の drillAnswer）、切った牌（少し上がる）が縁で切れないように */
 /* 鳴きの場面（仕様書 6.11章「鳴きの判断の振り返り」）: 聞かれた牌・答え方ごとの表 */
 .rv-river .tile.asked .face, .rv-asked .tile .face { outline: calc(var(--u) * 0.35) solid #ffd76a; outline-offset: 1px; }
 .rv-asked { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; margin-left: calc(var(--u) * 2.4); }
