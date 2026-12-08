@@ -1868,7 +1868,7 @@
   const drSeed = PARAMS.has("seed") ? +PARAMS.get("seed") : null;
   /**
    * 問題を1つ作る → {view, level, seat, form, log} | null。Worker が使えなければ、この画面で作る
-   * （そのときは期待値の計算 mj_engine.js を読めない（calc.js の MJ を上書きする）ので、むずかしいの evClash の場面を外さない）。
+   * （そのときは期待値の計算 mj_engine.js を読めない（calc.js の MJ を上書きする）ので、期待値で見て外す場面（evWorse・むずかしいの evClash）を外さない）。
    */
   function drillFetch(level) {
     if (!drWorker && typeof Worker !== "undefined") {

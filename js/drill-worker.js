@@ -1,6 +1,6 @@
 /*
  * drill-worker.js — 何切る問題（drill.js。仕様書 6.13章）をブラウザの裏（Web Worker）で作る。ui.js が new Worker で起こす。
- * 1問を作るのに CPU の対局を数局ぶん回し、むずかしいは期待値も計算するので（数十ミリ秒〜1秒ほど）、画面を止めないためにここで行う。
+ * 1問を作るのに CPU の対局を数局ぶん回し、期待値も計算するので（数十ミリ秒〜数秒）、画面を止めないためにここで行う。
  *   受け取る: {id, level, seed: 乱数の始まり（URL の ?seed のときだけ。無ければでたらめ）, mortal: Mortal の記録も作るか}
  *   返す: {id, ok: true, view, level, seat, form（変則手の狙う形。ほかは null）, log: {ok, list, seat} | null} または {id, ok: false}
  *     log は mortal.js の Log の中身（Mortal.hint は ok・list・seat だけを読む）。

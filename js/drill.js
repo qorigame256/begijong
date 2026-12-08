@@ -5,7 +5,7 @@
  *   Drill.make({level, seed, Mortal, Engine}) → 問題 {view, level, seat, log, tries, form}
  *     level: "easy" | "normal" | "hard" | "irregular"（変則手）。seed: 乱数の始まり（無ければ Math.random）。
  *     Mortal: mortal.js の中身（渡したときだけ、自分の席の mjai の記録 log を作る。ヒントは呼び手が Mortal.hint(client, log, view) で聞く）。
- *     Engine: mj_engine.js の中身（渡したときだけ、むずかしいの問題から evClash の場面を外す。期待値の計算に1問あたり数百ミリ秒かかる）。
+ *     Engine: mj_engine.js の中身（渡したときだけ、どの難しさでも evWorse の場面を、むずかしいではさらに evClash の場面を外す。期待値の計算に1問あたり数百ミリ秒かかる）。
  *     view: 問題の場面の自分の席の view（game.view と同じ形。result・final は除く）。tries: 問題を探すのに見た自分の番の数。
  *     form: 変則手の問題だけ、狙う形（Assist.FORMS の1つ）。ほかは null。答え合わせは grade(view, form)。
  *   Drill.grade(view, form) → 答え合わせ {rows, correct: 正解の行の key の配列, shanten, top, runner, margin, keepKinds, correctKinds}。問題に向かない場面は null
@@ -16,10 +16,12 @@
  *   Drill.formOf(view) → 変則手の問題にできる場面なら {form, grade}、できなければ null
  *   Drill.evClash(view, Engine) → 正解の牌より期待値が EV_GAP 点以上高く、受け入れの差が EV_NEAR 枚以内の外れの牌があるか
  *     （受け入れで決めた正解と、答え合わせの表の期待値が逆に見える。むずかしいの問題に出さない。仕様書 6.13章）
+ *   Drill.evWorse(view, Engine, form) → 正解の牌より和了率も期待値も高い外れの牌（シャンテン戻しの牌も含む）があるか
+ *     （受け入れが多いのに、表の和了率と期待値の両方で正解が負けて見える。どの難しさの問題にも出さない。仕様書 6.13章）
  *   Drill.FORM_LABEL[形の家族] → 画面に出す形の名前（家族は formFamily(form)。honitsu-m などは honitsu）
  *
  * 正解を受け入れで決めるので、守り（他家の立直）・鳴いた手の役が絡む場面（suits）と、正解の牌がドラ・赤ドラの場面（plain）は問題にしない。
- * 1問を作るのに数十ミリ秒〜1秒ほど（むずかしいは期待値の計算を含む）かかるので、画面は drill-worker.js（裏の Worker）で作らせる。
+ * 1問を作るのに数十ミリ秒〜数秒（Engine を渡せば期待値の計算を含む）かかるので、画面は drill-worker.js（裏の Worker）で作らせる。
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./calc.js"), require("./game.js"), require("./cpu.js"), require("./review.js"), require("./assist.js"));
@@ -138,28 +140,47 @@
     return plain(view, hits[0].grade) ? hits[0] : null;
   }
 
-  /** 切る牌ごとの期待値 {Assist.evKey → 点}（ui.js の startRvEv と同じ入力。答え合わせの表の数と同じになる）。計算できなければ null。 */
+  /** 切る牌ごとの和了率と期待値 {Assist.evKey → {ev: 点, win: 0〜1}}（ui.js の startRvEv と同じ入力。答え合わせの表の数と同じになる）。計算できなければ null。 */
   function evMap(view, Engine) {
     const inp = Assist.evInput(view);
     if (!inp) return null;
     const res = Engine.evaluateDiscards(inp.input, { exclude: inp.exclude });
     if (!res || res.tooMany) return null;
     const m = new Map();
-    for (const c of res.candidates) if (c.ev !== null && c.ev !== undefined) m.set(Assist.evKey(c.index, c.red), c.ev);
+    for (const c of res.candidates) if (c.ev !== null && c.ev !== undefined) m.set(Assist.evKey(c.index, c.red), { ev: c.ev, win: c.win });
     return m;
   }
 
-  function evClash(view, Engine) {
-    const g = grade(view);
-    if (!g) return false;
-    // 比べるのはシャンテン数を保つ外れの牌だけ（シャンテン戻しの受け入れは、遠い手から数えた枚数で比べられない）
-    const near = g.rows.filter(r => r.shanten === g.shanten && !g.correct.includes(r.key) && g.top - r.total <= EV_NEAR);
-    if (!near.length) return false; // 期待値を計算しないで済ませる（重いので）
-    const ev = evMap(view, Engine);
-    if (!ev) return false; // 計算できない場面は、表にも期待値が出ないので逆に見えない
-    const cs = g.correct.filter(k => ev.has(k)).map(k => ev.get(k)), ns = near.filter(r => ev.has(r.key)).map(r => ev.get(r.key));
+  /** 受け入れの差が EV_NEAR 枚以内の外れの牌の行（シャンテン数を保つものだけ。シャンテン戻しの受け入れは、遠い手から数えた枚数で比べられない）。 */
+  const nearRows = g => g.rows.filter(r => r.shanten === g.shanten && !g.correct.includes(r.key) && g.top - r.total <= EV_NEAR);
+  function clashIn(g, ev) {
+    const cs = g.correct.filter(k => ev.has(k)).map(k => ev.get(k).ev), ns = nearRows(g).filter(r => ev.has(r.key)).map(r => ev.get(r.key).ev);
     if (!cs.length || !ns.length) return false;
     return Math.max(...ns) - Math.min(...cs) >= EV_GAP; // 正解が2種類なら、低いほうの正解と比べる
+  }
+  function evClash(view, Engine) {
+    const g = grade(view);
+    if (!g || !nearRows(g).length) return false; // 期待値を計算しないで済ませる（重いので）
+    const ev = evMap(view, Engine);
+    return !!ev && clashIn(g, ev); // 計算できない場面は、表にも期待値が出ないので逆に見えない
+  }
+  /**
+   * 正解の牌より和了率も期待値も高い外れの牌があるか（g: grade の答え合わせ、ev: evMap）。シャンテン戻しの牌とも比べる。
+   * 当たる場面はどの難しさでも出さない（本人の注文 2026-12-08。全部の難しさに効かせること・戻しの牌とも比べることは本人決定）。
+   * 表に出る桁（和了率 0.1%・期待値 1点）に丸めて比べる（表で同じに見える差では外さない）。正解が2種類なら、どちらか一方でも負けていれば当たる。
+   */
+  function worseIn(g, ev) {
+    const win = c => Math.round(c.win * 1000), pt = c => Math.round(c.ev);
+    const cs = g.correct.filter(k => ev.has(k)).map(k => ev.get(k));
+    return g.rows.some(r => {
+      const n = !g.correct.includes(r.key) && ev.get(r.key);
+      return !!n && cs.some(c => win(n) > win(c) && pt(n) > pt(c));
+    });
+  }
+  function evWorse(view, Engine, form) {
+    const g = grade(view, form);
+    const ev = g && evMap(view, Engine);
+    return !!ev && worseIn(g, ev);
   }
 
   // ---------- 変則手の問題の作り方（Claude の判断 2026-12-08） ----------
@@ -207,6 +228,13 @@
   function make(opts) {
     const o = opts || {};
     const level = LEVELS.includes(o.level) ? o.level : "easy";
+    // 期待値で見て出さない場面か（期待値の計算は1回だけ。計算できない場面は、表にも期待値が出ないので外さない）
+    const evOk = (v, form, Engine) => {
+      const g = grade(v, form), ev = g && evMap(v, Engine);
+      if (!ev) return true;
+      if (level === "hard" && clashIn(g, ev)) return false; // むずかしいの form は null
+      return !worseIn(g, ev);
+    };
     const rng = Mahjong.mulberry32(o.seed !== undefined ? o.seed >>> 0 : (Math.random() * 4294967296) >>> 0);
     const extra = { level: "normal" }; // ふつうの CPU（乱数を使わない）。河が本物の対局らしくなるように
     const irregular = level === "irregular";
@@ -244,7 +272,8 @@
               const f = formOf(v);
               ok = !!f && formFamily(f.form) === formFamily(target) && rng() < PICK;
               if (ok) form = f.form;
-            } else ok = levelOf(v) === level && rng() < PICK && !(level === "hard" && o.Engine && evClash(v, o.Engine));
+            } else ok = levelOf(v) === level && rng() < PICK;
+            if (ok && o.Engine) ok = evOk(v, form, o.Engine);
             if (ok) {
               const view = JSON.parse(JSON.stringify(v));
               delete view.result; delete view.final;
@@ -258,5 +287,5 @@
     return null;
   }
 
-  return { make, grade, levelOf, formOf, suits, evClash, isolated, seedHand, formFamily, LEVELS, FORM_LABEL, EASY_MARGIN, HARD_MARGIN, HARD_KEEPS, HARD_PAIRS_MAX, SHANTEN_MAX, CORRECT_MAX, EV_NEAR, EV_GAP };
+  return { make, grade, levelOf, formOf, suits, evClash, evWorse, isolated, seedHand, formFamily, LEVELS, FORM_LABEL, EASY_MARGIN, HARD_MARGIN, HARD_KEEPS, HARD_PAIRS_MAX, SHANTEN_MAX, CORRECT_MAX, EV_NEAR, EV_GAP };
 });
