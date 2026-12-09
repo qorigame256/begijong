@@ -32,9 +32,9 @@
  *   Review.mpsz(view) → 手牌（とツモ牌）の mpsz 形式の文字列（「牌姿をコピー」に使う）
  */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./assist.js"));
-  else root.Review = factory(root.Assist);
-})(typeof self !== "undefined" ? self : this, function (Assist) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./assist.js"), require("./calc.js"));
+  else root.Review = factory(root.Assist, root.MJ);
+})(typeof self !== "undefined" ? self : this, function (Assist, MJ) {
   "use strict";
 
   const GAMES_MAX = 20; // 端末に残す対局の数（「迷った」を付けた対局と、自動で拾った場面だけの対局を、それぞれ新しい方から）
@@ -47,8 +47,9 @@
   const MEMO_MAX = 200; // 1場面のメモの文字数
   const memoText = x => (typeof x === "string" ? [...x].slice(0, MEMO_MAX).join("") : "");
 
-  const kindOf = id => (id % 136) >> 2; // 136 以上は牌操作で作った写し（rig.js の _extraId）
-  const isRed = id => { const b = id % 136; return b === 16 || b === 52 || b === 88; };
+  // 136 以上は牌操作で作った写し（rig.js の _extraId）。MJ.WILD 以上は万能牌（種類 MJ.WILD_KIND）
+  const kindOf = id => (id >= MJ.WILD ? MJ.WILD_KIND : (id % 136) >> 2);
+  const isRed = id => { if (id >= MJ.WILD) return false; const b = id % 136; return b === 16 || b === 52 || b === 88; };
   const isId = x => Number.isInteger(x) && x >= 0;
 
   const CALL_ACTS = ["pass", "ron", "pon", "chi", "minkan"];
@@ -249,11 +250,12 @@
   /**
    * 場面の手牌を mpsz 形式の文字列にする（萬子 m・筒子 p・索子 s・字牌 z（1z〜7z = 東南西北白發中）、赤5は 0）。
    * 色ごとに数の順に並べ、ツモ牌は末尾に別に付ける。副露・ドラは入れない（`../麻雀分析/` の問題集の「牌姿をコピー」と同じ形。本人決定 2026-12-02）。
+   * 万能牌は入れない（mpsz に書き方が無い。Claude の判断 2026-12-09）。
    */
   function mpsz(view) {
     const one = ids => {
       const g = [[], [], [], []];
-      for (const id of ids) { const k = kindOf(id); g[Math.floor(k / 9)].push(isRed(id) ? 0 : k % 9 + 1); }
+      for (const id of ids) { const k = kindOf(id); if (k !== MJ.WILD_KIND) g[Math.floor(k / 9)].push(isRed(id) ? 0 : k % 9 + 1); }
       return g.map((a, i) => (a.length ? a.sort((x, y) => (x || 5) - (y || 5) || x - y).join("") + "mpsz"[i] : "")).join("");
     };
     const drawn = isId(view.drawn) ? view.drawn : null;

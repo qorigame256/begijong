@@ -74,6 +74,15 @@ button { font-family: inherit; color: inherit; }
    盤面は描き直すたびに牌を作り直すので、くり返す動きをこの値だけ先へ進めて始め、描き直しても動きが最初に戻らないようにする。
    くり返す動きの animation-delay を外さない（外すと、他家が動くたびに光が最初からやり直しになる） */
 @keyframes shine { from { background-position: 130% 0; } to { background-position: -130% 0; } }
+/* 万能牌（牌操作。仕様書 4章）。絵のファイルを持たず、牌の地に虹色の星を描く（ui.js の tileBy。色は本人が4案から選んだ）。
+   結果の板では、なった牌の絵の右上に小さな星（.wild-as .wild-badge。ui.js の wildAsTile） */
+.tile .wild-mark, .tile .wild-badge {
+  position: absolute; aspect-ratio: 1; pointer-events: none;
+  background: conic-gradient(from 0deg at 50% 56%, #ff5e5e, #ffa83d, #ffe15a, #5fd07a, #4aa8ff, #8a6cff, #ff5ea8, #ff5e5e);
+  clip-path: polygon(50% 2%, 61.8% 36%, 97.6% 36.4%, 68.8% 57.9%, 79.4% 92.2%, 50% 71.5%, 20.6% 92.2%, 31.2% 57.9%, 2.4% 36.4%, 38.2% 36%);
+}
+.tile .wild-mark { left: 50%; top: 50%; width: 80%; transform: translate(-50%, -54%); }
+.tile .wild-badge { right: 3%; top: 2%; width: 40%; z-index: 2; }
 
 /* ---------- 卓 ---------- */
 #game { display: flex; align-items: center; justify-content: center; }
@@ -618,7 +627,7 @@ button { font-family: inherit; color: inherit; }
 .rig-head .ttl { font-family: var(--serif); font-weight: 700; font-size: 20px; letter-spacing: .2em; color: var(--gold2); margin-right: 6px; }
 .rig label.chk { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; cursor: pointer; }
 .rig input[type="checkbox"] { width: 17px; height: 17px; accent-color: #d8b56a; }
-.rig-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; }
+.rig-seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); gap: 12px; }
 .rig.off .rig-seats, .rig.off .palette { opacity: .35; pointer-events: none; }
 .rig-seat { padding: 12px 14px; border-radius: 14px; background: rgba(0, 0, 0, .28); border: 1px solid rgba(255, 255, 255, .09); }
 .rig-seat.active { border-color: rgba(216, 181, 106, .6); }
@@ -675,6 +684,31 @@ button { font-family: inherit; color: inherit; }
 .opt-row { display: flex; align-items: center; gap: 14px; }
 .opt-lab { font-family: var(--serif); font-size: 16px; letter-spacing: .15em; color: var(--gold2); }
 .num-input { width: 120px; font: inherit; font-family: var(--serif); font-size: 17px; text-align: center; padding: 6px 8px; border-radius: 8px; color: #f2ead8; background: #10231f; border: 1px solid rgba(216, 181, 106, .4); user-select: text; -webkit-user-select: text; }
+/* はじめの画面の畳む行（仕様書 6.14章）。ふだん変えない設定をまとまりごとに1行に畳み、見出しの行を押すとその場で開く */
+.folds { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.fold { width: min(100%, 560px); border-radius: 12px; border: 1px solid rgba(216, 181, 106, .35); background: rgba(0, 0, 0, .28); }
+.fold.open.wide { width: 100%; }
+.fold-bar { width: 100%; display: flex; align-items: center; gap: 14px; padding: 11px 16px; border-radius: 12px; background: none; border: none; cursor: pointer; text-align: left; }
+.fold-bar:hover { background: rgba(255, 255, 255, .04); }
+.fold-ttl { flex: none; font-family: var(--serif); font-size: 16px; letter-spacing: .15em; color: var(--gold2); }
+.fold-sum { flex: 1; min-width: 0; font-size: 13px; color: #a9b8b2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chev { flex: none; width: 9px; height: 9px; margin-right: 5px; border-right: 2px solid #d8b56a; border-bottom: 2px solid #d8b56a; transform: rotate(-45deg); }
+.fold.open > .fold-bar .chev { transform: translateY(-3px) rotate(45deg); }
+.fold-body { display: none; padding: 4px 16px 16px; flex-direction: column; align-items: center; gap: 12px; }
+.fold.open > .fold-body { display: flex; }
+.fold.wide > .fold-body { padding: 2px 8px 10px; align-items: stretch; } /* 牌操作は席の箱が自分の枠を持つので、余白を詰める（幅 360px のスマホで箱がはみ出さないように） */
+.fold-body .opt-row { width: 100%; }
+.fold-body .opt-lab { flex: none; width: 38%; text-align: right; }
+.fold .rig-head .ttl { display: none; }
+/* 参加者の画面は畳まずに中身だけ出す（出す項目が和了の演出の1行だけなので） */
+.fold.plain { border: none; background: none; }
+.fold.plain > .fold-bar { display: none; }
+.fold.plain > .fold-body { display: flex; padding: 0; }
+.fold.plain .opt-row, .fold.plain .opt-lab { width: auto; }
+/* 牌操作の席の箱の「くわしく」（運と、指定の入っている行のほかを開け閉めする） */
+.rig .more { margin: 6px 0 -4px -6px; display: inline-flex; align-items: center; gap: 9px; padding: 6px; background: none; border: none; cursor: pointer; font-size: 13px; color: #a9b8b2; }
+.rig .more .chev { width: 7px; height: 7px; margin: 0 0 0 2px; }
+.rig .more.on .chev { transform: translateY(-2px) rotate(45deg); }
 .rig .palette .tile:hover { transform: translateY(-3px); }
 .rig .palette .tile.used { cursor: default; transform: none; }
 .rig .palette .tile.used .face { filter: brightness(.45) saturate(.6); }

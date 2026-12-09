@@ -16,10 +16,12 @@
 })(typeof self !== "undefined" ? self : this, function (MJ) {
   "use strict";
 
-  const kindOf = id => (id % 136) >> 2; // 136 以上は牌操作で作った写し（rig.js の _extra）
-  const isRed = id => { const b = id % 136; return b === 16 || b === 52 || b === 88; };
+  // 136 以上は牌操作で作った写し（rig.js の _extra）。MJ.WILD 以上は万能牌（種類 MJ.WILD_KIND = 34）
+  const kindOf = id => (id >= MJ.WILD ? MJ.WILD_KIND : (id % 136) >> 2);
+  const isRed = id => { if (id >= MJ.WILD) return false; const b = id % 136; return b === 16 || b === 52 || b === 88; };
+  /** 種類ごとの枚数（35 番目は万能牌。calc.js のシャンテン数がどれかの牌として数える）。 */
   function countsOf(ids) {
-    const c = new Array(34).fill(0);
+    const c = new Array(35).fill(0);
     for (const t of ids) c[kindOf(t)]++;
     return c;
   }
@@ -49,6 +51,7 @@
   /** 牌を残しておきたい度合い（小さいほど先に切る）。 */
   function keepValue(view, id, dora) {
     const k = kindOf(id);
+    if (k === MJ.WILD_KIND) return 99; // 万能牌はいちばん残す（弱い CPU が値打ちの低い牌から切るときも切らない）
     let v;
     if (k >= 27) v = isYakuhai(view, k) ? 0.4 : 0;
     else {
@@ -65,6 +68,7 @@
   }
   /** 警戒する相手（threats）に対する牌 k の危なさ（0 が全員の現物）。 */
   function danger(view, k, vis, threats) {
+    if (k === MJ.WILD_KIND) return 0; // 切った万能牌は誰もロンできない（仕様書 4章）
     let total = 0;
     for (const o of threats) {
       const river = view.rivers[o].map(e => kindOf(e.id));
@@ -158,7 +162,7 @@
       [27, 28, 29, 30, 31, 32, 33].some(h => isYakuhai(view, h) && c[h] >= 3);
     const tanyaoAfter = own => {
       if (!isTanyaoKind(k) || melds.some(m => m.tiles.some(t => !isTanyaoKind(kindOf(t))))) return false;
-      const rest = hand.filter(t => !own.includes(t));
+      const rest = hand.filter(t => !own.includes(t) && kindOf(t) !== MJ.WILD_KIND); // 万能牌は 2〜8 にもなれる
       return rest.filter(t => !isTanyaoKind(kindOf(t))).length <= 1;
     };
     const improves = own => {

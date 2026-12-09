@@ -16,15 +16,17 @@
 })(typeof self !== "undefined" ? self : this, function (MJ, Rig) {
   "use strict";
 
-  const kindOf = id => (id % 136) >> 2; // 136 以上は牌操作で作った写し（rig.js の _extra）
-  const isRed = id => { const b = id % 136; return b === 16 || b === 52 || b === 88; };
+  // 136 以上は牌操作で作った写し（rig.js の _extra）。MJ.WILD 以上は万能牌（rig.js が配る。種類は MJ.WILD_KIND = 34）
+  const kindOf = id => (id >= MJ.WILD ? MJ.WILD_KIND : (id % 136) >> 2);
+  const isRed = id => { if (id >= MJ.WILD) return false; const b = id % 136; return b === 16 || b === 52 || b === 88; };
+  /** 種類ごとの枚数。35 番目（c[34]）は万能牌の枚数（calc.js のシャンテン数・点数がどれかの牌として数える）。 */
   function countsOf(ids) {
-    const c = new Array(34).fill(0);
+    const c = new Array(35).fill(0);
     for (const t of ids) c[kindOf(t)]++;
     return c;
   }
-  /** 牌の並べ替え（写しは元の牌の隣に並ぶ）。 */
-  const byTile = (a, b) => (a % 136) - (b % 136) || a - b;
+  /** 牌の並べ替え（写しは元の牌の隣に並ぶ。万能牌は右の端）。 */
+  const byTile = (a, b) => (a >= MJ.WILD) - (b >= MJ.WILD) || (a % 136) - (b % 136) || a - b;
   function mulberry32(seed) {
     let a = seed >>> 0;
     return function () {
@@ -85,16 +87,32 @@
     if (typeof n !== "number" || !isFinite(n)) return START_SCORE;
     return Math.min(START_MAX, Math.max(START_MIN, Math.round(n / START_STEP) * START_STEP));
   }
+  // 本場（1本場あたりロンで払う点）・ノーテン罰符（場の合計）・立直の供託（1回）の点（仕様書 3章。本人決定 2026-12-09）。既定は雀魂と同じ。
+  // 刻みは、本場はツモの3人で、罰符は聴牌・不聴の1〜3人で、100点単位に割り切れる値。上限は持ち点の上限（Claude の判断）
+  const POINT_RULES = {
+    honbaPts: { def: 300, step: 300 },
+    notenPts: { def: 3000, step: 600 },
+    kyotakuPts: { def: 1000, step: 100 },
+  };
+  /** 点のルール name（POINT_RULES のキー）の値を、刻みに丸めて 0〜上限にそろえる（読めなければ既定）。 */
+  function cleanPoint(name, x) {
+    const { def, step } = POINT_RULES[name];
+    const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
+    if (typeof n !== "number" || !isFinite(n)) return def;
+    return Math.min(Math.floor(START_MAX / step) * step, Math.max(0, Math.round(n / step) * step));
+  }
 
   class Game {
     /**
      * opts: {length: "east"|"south"|"full", start: 持ち点, doraStart: 局の始めのドラ表示牌の枚数（1〜3）, suukan: 四槓散了あり（false でなし）,
-     *        suucha: 四家立直の途中流局あり（false でなし）, seed, names: [4], rig: 牌操作の設定（rig.js）, chicha: 起家の席}
+     *        suucha: 四家立直の途中流局あり（false でなし）, honbaPts・notenPts・kyotakuPts: 本場・ノーテン罰符・立直の供託の点（POINT_RULES）,
+     *        seed, names: [4], rig: 牌操作の設定（rig.js）, chicha: 起家の席}
      */
     constructor(opts = {}) {
       this.length = cleanLength(opts.length);
       this.start = cleanStart(opts.start === undefined ? START_SCORE : opts.start);
       this.doraStart = cleanDoraStart(opts.doraStart);
+      for (const name in POINT_RULES) this[name] = cleanPoint(name, opts[name]);
       this.suukan = opts.suukan !== false;
       this.suucha = opts.suucha !== false;
       this.goal = this.start + GOAL_OVER;
@@ -214,9 +232,9 @@
       if (inRiichi) o.discards = [r.drawn];
       else o.discards = hand.filter(id => !r.kuikae.includes(kindOf(id)));
       const menzen = melds.every(m => m.type === "ankan");
-      if (!inRiichi && !r.afterCall && menzen && this.scores[seat] >= 1000 && r.liveLeft >= 4) {
+      if (!inRiichi && !r.afterCall && menzen && this.scores[seat] >= this.kyotakuPts && r.liveLeft >= 4) { // 持ち点が供託の点に足りること（仕様書 3章）
         const ok = new Set();
-        for (let k = 0; k < 34; k++) {
+        for (let k = 0; k < c.length; k++) { // 万能牌（c[34]）を切る立直もある
           if (!c[k]) continue;
           c[k]--;
           if (MJ.shanten(c, nm) === 0) ok.add(k);
@@ -292,10 +310,10 @@
       };
       const c = countsOf(ids);
       if (!ctx.tenhou) return MJ.scoreHand({ c, aka, melds, win: kindOf(winId) }, ctx);
-      // 天和は14枚のどれを和了牌に取ってもよい。いちばん高くなる牌で数える（雀魂の段位戦。例: 純正九蓮宝燈）
+      // 天和は14枚のどれを和了牌に取ってもよい。いちばん高くなる牌で数える（雀魂の段位戦。例: 純正九蓮宝燈）。万能牌があれば、それがなる牌も和了牌に取れる
       let best = null;
       for (let k = 0; k < 34; k++) {
-        if (!c[k]) continue;
+        if (!c[k] && !c[MJ.WILD_KIND]) continue;
         const res = MJ.scoreHand({ c, aka, melds, win: k }, ctx);
         if (res && (!best || res.points > best.points || (res.points === best.points && res.yakuman > best.yakuman))) best = res;
       }
@@ -392,7 +410,7 @@
         const s = (seat + d) % 4;
         const opt = { kind: "call", tile: id, from: seat, ron: false, pon: [], chi: [], kan: false };
         if (this._canRon(s, id, {})) opt.ron = true;
-        if (r.liveLeft > 0 && !r.riichi[s]) {
+        if (r.liveLeft > 0 && !r.riichi[s] && k !== MJ.WILD_KIND) { // 切った万能牌は鳴けない（ロンも待ちに入らないので無い。仕様書 4章）
           const same = r.hands[s].filter(t => kindOf(t) === k);
           if (same.length >= 2 && r.hands[s].length - 2 > same.length - 2) opt.pon = pickVariants(same, 2);
           if (same.length >= 3 && this._kanRoom()) opt.kan = true; // 4枚以上は牌操作の写しがあるとき
@@ -448,8 +466,8 @@
         r.riichiPending = -1;
         r.riichi[seat] = r.riichiDouble ? 2 : 1;
         r.ippatsu[seat] = true;
-        this.scores[seat] -= 1000;
-        this.kyotaku++;
+        this.scores[seat] -= this.kyotakuPts;
+        this.kyotaku++; // 供託は本数で数え、受け取るときに kyotakuPts を掛ける
         this._emit({ t: "riichi", seat });
         if (this.suucha && r.riichi.every(x => x > 0)) { this._abort("suucha"); return false; }
       }
@@ -594,18 +612,19 @@
             for (let o = 0; o < 4; o++) if (o !== seat) move(o, seat, up(isOya ? pay.each : o === oya ? pay.oya : pay.ko));
           }
           for (const [p, n] of paoParts) move(p, seat, up(MJ.payment(8000 * n, isOya, false).total));
-          if (paoParts.length) move(paoParts[0][0], seat, 300 * hb);
-          else for (let o = 0; o < 4; o++) if (o !== seat) move(o, seat, 100 * hb);
+          // 本場はロンの点（honbaPts）で数え、ツモは3人がその3分の1ずつ払う（仕様書 3章）
+          if (paoParts.length) move(paoParts[0][0], seat, this.honbaPts * hb);
+          else for (let o = 0; o < 4; o++) if (o !== seat) move(o, seat, this.honbaPts / 3 * hb);
         } else {
           if (restBase > 0) move(info.from, seat, up(MJ.payment(restBase, isOya, false).total));
           for (const [p, n] of paoParts) {
             const amt = up(MJ.payment(8000 * n, isOya, false).total);
             move(p, seat, amt / 2); move(info.from, seat, amt / 2);
           }
-          move(paoParts.length ? paoParts[0][0] : info.from, seat, 300 * hb);
+          move(paoParts.length ? paoParts[0][0] : info.from, seat, this.honbaPts * hb);
         }
-        const points = d[seat] - 300 * hb; // 和了の点（倍率を掛けたあと。本場・供託を除く）
-        if (i === 0) d[seat] += this.kyotaku * 1000;
+        const points = d[seat] - this.honbaPts * hb; // 和了の点（倍率を掛けたあと。本場・供託を除く）
+        if (i === 0) d[seat] += this.kyotaku * this.kyotakuPts;
         for (let o = 0; o < 4; o++) deltas[o] += d[o];
         wins.push({
           seat, from: info.tsumo ? null : info.from, tsumo: !!info.tsumo, tile: info.tile,
@@ -613,6 +632,7 @@
           melds: r.melds[seat].map(copyMeld),
           riichi: r.riichi[seat] > 0, oya: isOya,
           yaku: res.yaku, han: res.han, fu: res.fu, yakuman: res.yakuman, base: res.base,
+          wild: res.wild || null, // 万能牌を何の牌として数えたか（種類の配列。結果の板が使う）
           rate, points, // 満貫以上の倍率（1 ならふつう）と和了の点。結果の板が「×2」などと点数に使う
           gain: d[seat],
         });
@@ -633,8 +653,9 @@
       const r = this.r, oya = this.oya;
       // 形式聴牌あり。ただし待ちが手に4枚ある牌だけの手はノーテン（waits の all を付けない。仕様書 3章）
       const tenpai = [0, 1, 2, 3].map(s => this.waits(s, false).length > 0);
+      // 万能牌を切った河は流し満貫にならない（1・9・字牌ではない。Claude の判断 2026-12-09）
       const nagashi = [0, 1, 2, 3].filter(s => r.river[s].length > 0 &&
-        r.river[s].every(e => MJ.isYaochu(kindOf(e.id)) && !e.called));
+        r.river[s].every(e => !MJ.isWild(e.id) && MJ.isYaochu(kindOf(e.id)) && !e.called));
       const deltas = [0, 0, 0, 0], before = this.scores.slice();
       if (nagashi.length) {
         for (const s of nagashi) {
@@ -648,7 +669,7 @@
       } else {
         const n = tenpai.filter(Boolean).length;
         if (n > 0 && n < 4) {
-          for (let s = 0; s < 4; s++) deltas[s] += tenpai[s] ? 3000 / n : -3000 / (4 - n);
+          for (let s = 0; s < 4; s++) deltas[s] += tenpai[s] ? this.notenPts / n : -this.notenPts / (4 - n); // 罰符は場の合計（仕様書 3章）
         }
       }
       for (let s = 0; s < 4; s++) this.scores[s] += deltas[s];
@@ -711,7 +732,7 @@
     }
     _finish() {
       const order = this.rankOrder();
-      this.scores[order[0]] += this.kyotaku * 1000;
+      this.scores[order[0]] += this.kyotaku * this.kyotakuPts;
       this.kyotaku = 0;
       this.final = {
         order, scores: this.scores.slice(),
@@ -730,6 +751,7 @@
         seat, names: this.names, scores: this.scores.slice(), chicha: this.chicha, oya: this.oya,
         bakaze: this.bakaze, kyoku: this.kyoku, honba: this.honba, kyotaku: this.kyotaku,
         phase: this.phase, length: this.length, start: this.start, doraStart: this.doraStart, suukan: this.suukan, suucha: this.suucha,
+        honbaPts: this.honbaPts, notenPts: this.notenPts, kyotakuPts: this.kyotakuPts,
         options: this.pending[seat] && !(seat in this.responses) ? this.pending[seat] : null,
         result: this.result, final: this.final,
       };
@@ -756,5 +778,5 @@
     }
   }
 
-  return { Game, kindOf, isRed, byTile, countsOf, waitsOf, mulberry32, kuikaeKinds, START_SCORE, GOAL_SCORE, LENGTHS, LENGTH_NAME, cleanLength, cleanStart, DORA_STARTS, cleanDoraStart };
+  return { Game, kindOf, isRed, byTile, countsOf, waitsOf, mulberry32, kuikaeKinds, START_SCORE, GOAL_SCORE, LENGTHS, LENGTH_NAME, cleanLength, cleanStart, DORA_STARTS, cleanDoraStart, POINT_RULES, cleanPoint };
 });

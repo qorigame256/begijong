@@ -23,6 +23,8 @@
  *     ura    裏ドラの乗る枚数（null おまかせ・0〜4）。この席が立直して和了ったとき、裏ドラ表示牌を和了った手に合わせて選び直す（fixUra。
  *            カンで表示牌が増えていれば合計で数える。合わせられなければ、いちばん近い枚数）。
  *     mult   満貫以上の点数の倍率（MULTS の値。1 ふつう）。この席が満貫以上を和了ったときにもらう点に掛ける（limitRate。game.js の _win が使う。仕様書 4章）。
+ *     wild   true なら、毎局の配牌の13枚のうち1枚を万能牌（番号 MJ.WILD + 席）にする（仕様書 4章）。代わりに袋から1枚抜く（_dropOne。山の枚数は変えない）。
+ *            配牌の指定はそのぶん12枚まで使う。山にはまぜない。
  *   hand と draws は同じ牌を何枚でも書ける。袋に残っていない牌は写し（_extra。番号 136 以上）を作り、
  *   代わりに袋から別の牌を1枚抜く（山の枚数は変えない）。写しは配牌の指定・ツモの予約のときだけ作る。
  */
@@ -32,15 +34,17 @@
 })(typeof self !== "undefined" ? self : this, function (MJ) {
   "use strict";
 
-  const kindOf = id => (id % 136) >> 2; // 136 以上は牌操作で作った写し（rig.js の _extra）
-  const isRed = id => { const b = id % 136; return b === 16 || b === 52 || b === 88; };
+  // 136 以上は牌操作で作った写し（_extraId）。MJ.WILD 以上は万能牌（deal が配る。種類は MJ.WILD_KIND）
+  const kindOf = id => (id >= MJ.WILD ? MJ.WILD_KIND : (id % 136) >> 2);
+  const isRed = id => { if (id >= MJ.WILD) return false; const b = id % 136; return b === 16 || b === 52 || b === 88; };
   const isDoraTile = (id, d) => kindOf(id) === d || isRed(id); // d: 表ドラの種類。赤5もドラ（画面で光る牌。ui.js の isDora と同じ）
   function shuffle(arr, rand) {
     for (let i = arr.length - 1; i > 0; i--) { const j = rand(i + 1); [arr[i], arr[j]] = [arr[j], arr[i]]; }
     return arr;
   }
+  /** 種類ごとの枚数（35 番目は万能牌。calc.js のシャンテン数が数える）。 */
   function countsOf(ids) {
-    const c = new Array(34).fill(0);
+    const c = new Array(35).fill(0);
     for (const t of ids) c[kindOf(t)]++;
     return c;
   }
@@ -72,7 +76,7 @@
   const THEMES = ["none", "tanyao", "honitsu", "chinitsu", "toitoi", "yakuhai"];
   const SUITS = ["auto", "m", "p", "s"];
 
-  function defaultSeat() { return { luck: 0, theme: "none", suit: "auto", guard: false, shanten: null, hand: [], draws: [], block: [], dora: null, ura: null, mult: 1 }; }
+  function defaultSeat() { return { luck: 0, theme: "none", suit: "auto", guard: false, shanten: null, hand: [], draws: [], block: [], dora: null, ura: null, mult: 1, wild: false }; }
   function defaultConfig() {
     return { enabled: true, showToAll: false, seats: [defaultSeat(), defaultSeat(), defaultSeat(), defaultSeat()] };
   }
@@ -92,6 +96,7 @@
       if (THEMES.includes(src.theme)) dst.theme = src.theme;
       if (SUITS.includes(src.suit)) dst.suit = src.suit;
       dst.guard = !!src.guard;
+      dst.wild = src.wild === true;
       if (SHANTENS.includes(src.shanten)) dst.shanten = src.shanten;
       if (DORAS.includes(src.dora)) dst.dora = src.dora;
       if (URAS.includes(src.ura)) dst.ura = src.ura;
@@ -107,7 +112,7 @@
   /** その席に何か操作が入っているか。 */
   function seatActive(cfg) {
     return cfg.luck !== 0 || cfg.theme !== "none" || cfg.guard || cfg.shanten !== null || cfg.hand.length > 0 || cfg.draws.length > 0 || cfg.block.length > 0 ||
-      cfg.dora !== null || cfg.ura !== null || cfg.mult !== 1;
+      cfg.dora !== null || cfg.ura !== null || cfg.mult !== 1 || cfg.wild;
   }
 
   class Rig {
@@ -344,9 +349,10 @@
         st.yakuhai = null;
       }
       if (on) {
-        // 1. 指定の配牌
+        // 1. 万能牌（仕様書 4章）と指定の配牌。万能牌は13枚のうちの1枚なので、代わりに袋から1枚抜き（山の枚数を変えない）、指定は12枚まで使う
         for (let s = 0; s < 4; s++) {
-          for (const spec of cfgs[s].hand) {
+          if (cfgs[s].wild) { r.hands[s].push(MJ.WILD + s); this._dropOne(pool); }
+          for (const spec of cfgs[s].hand.slice(0, 13 - r.hands[s].length)) {
             const id = this._takeSpec(pool, spec);
             if (id !== null) r.hands[s].push(id);
           }

@@ -35,12 +35,14 @@
 })(typeof self !== "undefined" ? self : this, function (MJ) {
   "use strict";
 
-  const kindOf = id => (id % 136) >> 2; // 136 以上は牌操作で作った写し（rig.js の _extra）
-  const isRed = id => { const b = id % 136; return b === 16 || b === 52 || b === 88; };
+  // 136 以上は牌操作で作った写し（rig.js の _extra）。MJ.WILD 以上は万能牌（種類 MJ.WILD_KIND = 34。仕様書 4章）
+  const kindOf = id => (id >= MJ.WILD ? MJ.WILD_KIND : (id % 136) >> 2);
+  const isRed = id => { if (id >= MJ.WILD) return false; const b = id % 136; return b === 16 || b === 52 || b === 88; };
   const INF = 99;
   const MARK_MAX = 3; // 打牌の印（進む牌の印）を付ける牌の種類の上限（本人決定 2026-11-20。仕様書 6章①）
+  /** 種類ごとの枚数。35 番目（c[34]）は万能牌の枚数（calc.js のシャンテン数・点数が、いちばん良い牌として数える）。 */
   function countsOf(ids) {
-    const c = new Array(34).fill(0);
+    const c = new Array(35).fill(0);
     for (const t of ids) c[kindOf(t)]++;
     return c;
   }
@@ -270,7 +272,7 @@
       for (let i = 0; i < need; i++) n += 3 - (rest[i] || 0);
       if (n < best) best = n;
     }
-    return best - 1;
+    return Math.max(-1, best - 1 - (c[MJ.WILD_KIND] || 0)); // 万能牌は足りない1枚のどれにでもなる
   }
   /** keep(k) が true の牌だけを残した手のシャンテン数と、外した牌の枚数。 */
   function restricted(c, nm, keep) {
@@ -384,6 +386,8 @@
     if (!o || o.kind !== "turn" || view.riichi[view.seat]) return null;
     const seat = view.seat, ids = ownIds(view), ms = view.melds[seat];
     if (ids.length % 3 !== 2 || MJ.shanten(countsOf(ids), ms.length) < 0) return null;
+    // 万能牌が手か河に見えているときは出さない（mj_engine.js は万能牌を数えられない。仕様書 4章）
+    if (ids.some(MJ.isWild) || view.rivers.some(rv => rv.some(e => MJ.isWild(e.id)))) return null;
     const spec = id => MJ.tileString(kindOf(id), isRed(id));
     const vis = new Array(34).fill(0), visAka = [0, 0, 0];
     const add = id => { vis[kindOf(id)]++; if (isRed(id)) visAka[(kindOf(id) / 9) | 0]++; };
@@ -467,6 +471,7 @@
         // 印を付けるのは MARK_MAX 種類まで: 進む牌の枚数が多い順。同じ枚数なら、手に残す値打ちの低い牌（字牌・端・ドラでない）を先に
         const doraKinds = ctx.dora.map(MJ.doraOf);
         const worth = x => {
+          if (x.k === MJ.WILD_KIND) return 99; // 万能牌はいちばん残す（同じ枚数なら印をほかの牌へ）
           let w = x.k >= 27 ? (x.k >= 31 || x.k === ctx.bakaze || x.k === ctx.jikaze ? 0.4 : 0) : [0.3, 0.6, 1, 1, 1, 1, 1, 0.6, 0.3][x.k % 9];
           if (doraKinds.includes(x.k)) w += 3;
           if (x.red) w += 3;

@@ -49,7 +49,7 @@
   const FAMILIES = Object.keys(FORM_LABEL);
   const formFamily = form => String(form).split("-")[0];
 
-  const kindOf = id => (id % 136) >> 2;
+  const kindOf = id => (id >= MJ.WILD ? MJ.WILD_KIND : (id % 136) >> 2); // 問題の対局は万能牌を配らないが、ほかの部品と同じ数え方にそろえる
   const specOf = k => (k < 27 ? `${k % 9 + 1}${"mps"[(k / 9) | 0]}` : MJ.HONORS[k - 27]);
 
   /** 問題にできる場面か（難しさを見る前の条件）。 */

@@ -23,10 +23,14 @@
     if (kind >= 27) return `tiles/${HONOR_FILES[kind - 27]}.svg`;
     return `tiles/${NUM_FILES[(kind / 9) | 0]}${kind % 9 + 1}${red ? "-Dora" : ""}.svg`;
   }
-  /** inner: 牌の面の外に重ねる印（手牌の下の「現物」の札など）。 */
+  /** inner: 牌の面の外に重ねる印（手牌の下の「現物」の札など）。万能牌（MJ.WILD_KIND。仕様書 4章）は絵のファイルを持たず、牌の地に印を CSS で描く（.wild-mark）。 */
   function tileBy(kind, red, cls, attr, inner) {
-    return `<div class="tile ${cls || ""}" data-k="${kind}" ${attr || ""}><div class="face"><img src="${srcOf(kind, red)}" alt="" draggable="false"></div>${inner || ""}</div>`;
+    const wild = kind === MJ.WILD_KIND;
+    const face = wild ? '<i class="wild-mark"></i>' : `<img src="${srcOf(kind, red)}" alt="" draggable="false">`;
+    return `<div class="tile ${wild ? "wild " : ""}${cls || ""}" data-k="${kind}" ${attr || ""}><div class="face">${face}</div>${inner || ""}</div>`;
   }
+  /** 結果の板の万能牌: なった牌（種類 k）の絵に、万能牌の印を隅に重ねる（和了った形がそのまま読めるように）。 */
+  const wildAsTile = k => `<div class="tile wild-as" data-k="${k}"><div class="face"><img src="${srcOf(k, false)}" alt="" draggable="false"><i class="wild-badge"></i></div></div>`;
   const tile = (id, cls, attr, inner) => tileBy(kindOf(id), isRed(id), cls, attr, inner);
   const specTile = (spec, cls, attr) => tileBy(MJ.tileIndex(spec), MJ.isRed(spec), cls, attr);
   const back = (cls, attr) => `<div class="tile back ${cls || ""}" ${attr || ""}><div class="face"></div></div>`;
@@ -50,6 +54,12 @@
   }
   // 和了牌の演出（本人決定 2026-12-04。4案の比較画像から「全部入れて選べる形」。既定は金の光）。各自の端末の設定で、部屋主から送らない
   const WIN_FX = ["gold", "sakura", "flame", "thunder"];
+  /** 本場・ノーテン罰符・立直の供託の点（仕様書 3章）を o から読んでそろえる（無ければ既定）。 */
+  function pointRules(o) {
+    const out = {};
+    for (const name in Mahjong.POINT_RULES) out[name] = Mahjong.cleanPoint(name, o[name]);
+    return out;
+  }
   function loadSettings() {
     try {
       const o = JSON.parse(localStorage.getItem(STORE));
@@ -58,14 +68,14 @@
         if (!Array.isArray(o.assistSeats) && o.assist === false) for (const [k] of ASSIST_GROUPS) seats[0][k] = false; // 前の版の「アシストを使う」が切
         return {
           length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), doraStart: Mahjong.cleanDoraStart(o.doraStart), suukan: o.suukan !== false, suucha: o.suucha !== false,
-          rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
+          ...pointRules(o), rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
           cpu: Cpu.LEVELS.includes(o.cpu) || o.cpu === "mortal" ? o.cpu : "normal", openHands: o.openHands === true,
           sound: Sound.LEVELS.includes(o.sound) ? o.sound : "all", mortal: o.mortal === true, winFx: WIN_FX.includes(o.winFx) ? o.winFx : "gold",
           drill: Drill.LEVELS.includes(o.drill) ? o.drill : "easy",
         };
       }
     } catch (e) { /* 読めなければ既定 */ }
-    return { length: "south", start: Mahjong.START_SCORE, doraStart: 1, suukan: true, suucha: true, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy" };
+    return { length: "south", start: Mahjong.START_SCORE, doraStart: 1, suukan: true, suucha: true, ...pointRules({}), rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy" };
   }
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* 保存できなくても続ける */ }
@@ -150,6 +160,8 @@
     let active = null; // 牌を足す先 {seat, field}
     let rates = false; // 和了率の目安の小窓を開いているか
     let count = 1; // 牌を1回押したときに入れる枚数（本人の注文 2026-12-09。仕様書 4章。保存しない）
+    // 「くわしく」を開いている箱（"all"・"0"〜"3"。保存しない）。閉じている箱は、運の行と、初期値と違う行だけを出す（本人が見本から選択 2026-12-09。仕様書 6.14章）
+    const more = new Set();
     // いま足せる牌か（足す先の枚数の上限。同じ牌は何枚でも足せる。出ない牌だけは赤を除き、同じ種類は1回）
     const addable = sp => {
       if (!active) return false;
@@ -159,39 +171,49 @@
     };
     function draw() {
       const cfg = settings.rig;
+      // 箱の下の「くわしく」。畳んだ行があるときと、開いているときに出す
+      const moreBtn = (open, hidden) => (open || hidden ? `<button type="button" class="more ${open ? "on" : ""}" data-more><span class="chev"></span>くわしく</button>` : "");
       const seatHtml = (c, s) => {
+        const open = more.has(String(s));
+        let hidden = 0;
+        const fold = (isDefault, html) => (open || !isDefault ? html : (hidden++, "")); // 初期値のままの行は、「くわしく」を開くまで出さない
         const row = (field, label) => {
           const on = active && active.seat === s && active.field === field;
           const list = c[field];
-          return `<div class="row tiles-row ${on ? "on" : ""}" data-field="${field}">
+          return fold(!on && !list.length && (field !== "hand" || c.shanten === null), `<div class="row tiles-row ${on ? "on" : ""}" data-field="${field}">
             <span class="lab">${label}</span>
             <div class="chosen">${list.length ? list.map((sp, i) => specTile(sp, "", `data-i="${i}"`)).join("") : '<span class="none">指定なし</span>'}</div>
             ${list.length ? `<button type="button" class="clr" data-clear="${field}">消す</button>` : ""}
             ${field === "hand" ? `<select data-k="shanten"><option value="">近さおまかせ</option>${Rig.SHANTENS.map(n =>
               `<option value="${n}" ${c.shanten === n ? "selected" : ""}>${SHANTEN_LABEL[n]}</option>`).join("")}</select>` : ""}
-          </div>`;
+          </div>`);
         };
         const needSuit = c.theme === "honitsu" || c.theme === "chinitsu";
         const who = s > 0 ? guestNameAt(s) : null; // 部屋にいる人の名前（その席に人がいるとき）
+        const rows = [
+          fold(c.theme === "none" && !c.guard, `<div class="row"><span class="lab">役</span>
+            <select data-k="theme">${Rig.THEMES.map(t => `<option value="${t}" ${c.theme === t ? "selected" : ""}>${THEME_LABEL[t]}</option>`).join("")}</select>
+            ${needSuit ? `<select data-k="suit">${Rig.SUITS.map(t => `<option value="${t}" ${c.suit === t ? "selected" : ""}>${SUIT_LABEL[t]}</option>`).join("")}</select>` : ""}
+            <label class="chk"><input type="checkbox" data-k="guard" ${c.guard ? "checked" : ""}>放銃しにくく</label>
+          </div>`),
+          fold(c.dora === null && c.ura === null, `<div class="row"><span class="lab">ドラ</span>
+            <select data-k="dora"><option value="">配牌ドラ おまかせ</option>${Rig.DORAS.map(n => `<option value="${n}" ${c.dora === n ? "selected" : ""}>配牌ドラ ${n}枚</option>`).join("")}</select>
+            <select data-k="ura"><option value="">裏ドラ おまかせ</option>${Rig.URAS.map(n => `<option value="${n}" ${c.ura === n ? "selected" : ""}>裏ドラ ${n}枚</option>`).join("")}</select>
+          </div>`),
+          fold(c.mult === 1, `<div class="row"><span class="lab">点数</span>
+            <select data-k="mult">${Rig.MULTS.map(m => `<option value="${m}" ${c.mult === m ? "selected" : ""}>${MULT_LABEL(m)}</option>`).join("")}</select>
+          </div>`),
+          fold(!c.wild, `<div class="row"><span class="lab">万能牌</span>
+            <label class="chk"><input type="checkbox" data-k="wild" ${c.wild ? "checked" : ""}>配牌に1枚</label>
+          </div>`),
+          row("hand", "配牌"), row("draws", "ツモ"), row("block", "出ない"),
+        ].join("");
         return `<section class="rig-seat ${active && active.seat === s ? "active" : ""}" data-seat="${s}">
           <h3>${SEAT_LABEL[s]}${who ? `<span class="who">${esc(who)}</span>` : ""}</h3>
           <div class="row"><span class="lab">運</span><div class="seg luck">${Rig.LUCKS.map(l =>
             `<button type="button" data-luck="${l}" class="${c.luck === l ? "on" : ""}">${LUCK_LABEL[l]}</button>`).join("")}</div></div>
-          <div class="row"><span class="lab">役</span>
-            <select data-k="theme">${Rig.THEMES.map(t => `<option value="${t}" ${c.theme === t ? "selected" : ""}>${THEME_LABEL[t]}</option>`).join("")}</select>
-            ${needSuit ? `<select data-k="suit">${Rig.SUITS.map(t => `<option value="${t}" ${c.suit === t ? "selected" : ""}>${SUIT_LABEL[t]}</option>`).join("")}</select>` : ""}
-            <label class="chk"><input type="checkbox" data-k="guard" ${c.guard ? "checked" : ""}>放銃しにくく</label>
-          </div>
-          <div class="row"><span class="lab">ドラ</span>
-            <select data-k="dora"><option value="">配牌ドラ おまかせ</option>${Rig.DORAS.map(n => `<option value="${n}" ${c.dora === n ? "selected" : ""}>配牌ドラ ${n}枚</option>`).join("")}</select>
-            <select data-k="ura"><option value="">裏ドラ おまかせ</option>${Rig.URAS.map(n => `<option value="${n}" ${c.ura === n ? "selected" : ""}>裏ドラ ${n}枚</option>`).join("")}</select>
-          </div>
-          <div class="row"><span class="lab">点数</span>
-            <select data-k="mult">${Rig.MULTS.map(m => `<option value="${m}" ${c.mult === m ? "selected" : ""}>${MULT_LABEL(m)}</option>`).join("")}</select>
-          </div>
-          ${row("hand", "配牌")}
-          ${row("draws", "ツモ")}
-          ${row("block", "出ない")}
+          ${rows}
+          ${moreBtn(open, hidden)}
         </section>`;
       };
       // CPU まとめて（本人の注文 2026-12-09。仕様書 4章）: 変えると CPU の席全部に入る。席の値がそろっていない項目は「ばらばら」（何も選ばない形）で出す
@@ -199,27 +221,39 @@
         const pick = k => { const a = ts.map(s => cfg.seats[s][k]); return a.every(x => x === a[0]) ? a[0] : MIX; };
         const sel = (k, cur, opts) => `<select data-k="${k}">${cur === MIX ? '<option value="mix" selected disabled>ばらばら</option>' : ""}${opts.map(([val, lab]) =>
           `<option value="${val}" ${cur !== MIX && String(cur === null ? "" : cur) === String(val) ? "selected" : ""}>${lab}</option>`).join("")}</select>`;
-        const luck = pick("luck"), theme = pick("theme"), guards = ts.filter(s => cfg.seats[s].guard).length;
+        const luck = pick("luck"), theme = pick("theme"), guards = ts.filter(s => cfg.seats[s].guard).length, wilds = ts.filter(s => cfg.seats[s].wild).length;
         const needSuit = theme === "honitsu" || theme === "chinitsu";
+        // 席の箱と同じく、初期値のままの行は「くわしく」を開くまで出さない（席の値がそろっていない「ばらばら」は初期値でない側に数える）
+        const open = more.has("all");
+        let hidden = 0;
+        const fold = (isDefault, html) => (open || !isDefault ? html : (hidden++, ""));
+        const dora = pick("dora"), ura = pick("ura"), shanten = pick("shanten"), mult = pick("mult");
+        const rows = [
+          fold(theme === "none" && !guards, `<div class="row"><span class="lab">役</span>
+              ${sel("theme", theme, Rig.THEMES.map(t => [t, THEME_LABEL[t]]))}
+              ${needSuit ? sel("suit", pick("suit"), Rig.SUITS.map(t => [t, SUIT_LABEL[t]])) : ""}
+              <label class="chk"><input type="checkbox" data-k="guard" ${guards === ts.length ? "checked" : ""} ${guards && guards < ts.length ? "data-mixed" : ""}>放銃しにくく</label>
+            </div>`),
+          fold(dora === null && ura === null, `<div class="row"><span class="lab">ドラ</span>
+              ${sel("dora", dora, [["", "配牌ドラ おまかせ"]].concat(Rig.DORAS.map(n => [n, `配牌ドラ ${n}枚`])))}
+              ${sel("ura", ura, [["", "裏ドラ おまかせ"]].concat(Rig.URAS.map(n => [n, `裏ドラ ${n}枚`])))}
+            </div>`),
+          fold(shanten === null && mult === 1, `<div class="row"><span class="lab">配牌</span>
+              ${sel("shanten", shanten, [["", "近さおまかせ"]].concat(Rig.SHANTENS.map(n => [n, SHANTEN_LABEL[n]])))}
+              ${sel("mult", mult, Rig.MULTS.map(m => [m, MULT_LABEL(m)]))}
+            </div>`),
+          fold(!wilds, `<div class="row"><span class="lab">万能牌</span>
+              <label class="chk"><input type="checkbox" data-k="wild" ${wilds === ts.length ? "checked" : ""} ${wilds && wilds < ts.length ? "data-mixed" : ""}>配牌に1枚</label>
+            </div>`),
+        ].join("");
         return `<section class="rig-seat rig-all" data-seat="all">
           <h3>CPU まとめて<span class="who">${ts.map(s => SEAT_LABEL[s]).join("・")}</span></h3>
           <div class="rows">
             <div class="row"><span class="lab">運</span><div class="seg luck">${Rig.LUCKS.map(l =>
               `<button type="button" data-luck="${l}" class="${luck === l ? "on" : ""}">${LUCK_LABEL[l]}</button>`).join("")}</div></div>
-            <div class="row"><span class="lab">役</span>
-              ${sel("theme", theme, Rig.THEMES.map(t => [t, THEME_LABEL[t]]))}
-              ${needSuit ? sel("suit", pick("suit"), Rig.SUITS.map(t => [t, SUIT_LABEL[t]])) : ""}
-              <label class="chk"><input type="checkbox" data-k="guard" ${guards === ts.length ? "checked" : ""} ${guards && guards < ts.length ? "data-mixed" : ""}>放銃しにくく</label>
-            </div>
-            <div class="row"><span class="lab">ドラ</span>
-              ${sel("dora", pick("dora"), [["", "配牌ドラ おまかせ"]].concat(Rig.DORAS.map(n => [n, `配牌ドラ ${n}枚`])))}
-              ${sel("ura", pick("ura"), [["", "裏ドラ おまかせ"]].concat(Rig.URAS.map(n => [n, `裏ドラ ${n}枚`])))}
-            </div>
-            <div class="row"><span class="lab">配牌</span>
-              ${sel("shanten", pick("shanten"), [["", "近さおまかせ"]].concat(Rig.SHANTENS.map(n => [n, SHANTEN_LABEL[n]])))}
-              ${sel("mult", pick("mult"), Rig.MULTS.map(m => [m, MULT_LABEL(m)]))}
-            </div>
+            ${rows}
           </div>
+          ${moreBtn(open, hidden)}
         </section>`;
       };
       const cpus = cpuSeats();
@@ -277,6 +311,11 @@
       }
       const seatEl = e.target.closest(".rig-seat");
       if (!seatEl) return;
+      if (e.target.closest("[data-more]")) { // 「くわしく」の開け閉め
+        const k = seatEl.dataset.seat;
+        if (more.has(k)) more.delete(k); else more.add(k);
+        return draw();
+      }
       const luck = e.target.closest("[data-luck]");
       if (luck) { for (const t of targetsOf(seatEl)) cfg.seats[t].luck = +luck.dataset.luck; return changed(); }
       if (seatEl.dataset.seat === "all") return;
@@ -1437,6 +1476,15 @@
     return { at, total, end: total + REVEAL.step };
   }
   const sec = s => `${(speed(s * 1000) / 1000).toFixed(3)}s`;
+  /** 結果の板の和了った手。万能牌は、点数を数えたときになった牌（w.wild。game.js の _win）の絵で出す（届いた値が崩れていれば万能牌のまま）。 */
+  function handWithWild(w) {
+    let i = 0;
+    return w.hand.map(t => {
+      if (!MJ.isWild(t)) return tile(t);
+      const k = Array.isArray(w.wild) ? w.wild[i++] : null;
+      return Number.isInteger(k) && k >= 0 && k < 34 ? wildAsTile(k) : tile(t);
+    }).join("");
+  }
   function winHtml(w, res, plan) {
     const yaku = w.yaku.filter(y => y[1] > 0).map((y, i) =>
       `<li class="rv" style="--d:${sec(plan.at[i])}" data-yaku="${esc(y[0])}"><span>${esc(y[0])}</span><b>${w.yakuman ? "役満" : y[1] + "飜"}</b></li>`).join("");
@@ -1451,7 +1499,7 @@
       <div class="res-title"><span class="how">${w.tsumo ? "ツモ" : "ロン"}</span><span class="who">${esc(v.names[w.seat])}</span>
         ${w.tsumo ? "" : `<span class="from">← ${esc(v.names[w.from])}</span>`}</div>
       <div class="res-hand">
-        <div class="grp">${w.hand.map(t => tile(t)).join("")}</div>
+        <div class="grp">${handWithWild(w)}</div>
         <div class="grp">${tile(w.tile)}</div>
         ${w.melds.map(m => meldHtml(m, w.seat, "grp")).join("")}
       </div>
@@ -2085,7 +2133,7 @@
     stopTable();
     $("#openModal").classList.add("hidden"); // 前の対局の終局で開いたままの「手牌を開ける」の窓を、「もう一度」の対局へ持ち越さない
     mode = room ? "host" : "solo";
-    const game = { length: settings.length, start: settings.start, doraStart: settings.doraStart, suukan: settings.suukan, suucha: settings.suucha, rig: settings.rig };
+    const game = { length: settings.length, start: settings.start, doraStart: settings.doraStart, suukan: settings.suukan, suucha: settings.suucha, ...pointRules(settings), rig: settings.rig };
     if (PARAMS.has("seed")) game.seed = +PARAMS.get("seed");
     const humans = [0];
     lastRated = null; // 前の対局の増減を、この対局の終局の板に出さない
@@ -2374,7 +2422,55 @@
 
   // ---------- はじめの画面 ----------
   let homeNote = ""; // 部屋が閉じたときなどの知らせ
-  const homeRig = mountRig($("#homeRig"), null);
+  const homeRig = mountRig($("#homeRig"), () => drawFolds());
+  // 畳む行（本人が見本から選択 2026-12-09。仕様書 6.14章）: ルール・表示・牌操作を1行ずつに畳み、見出しの行を押すとその場で開く。
+  // 開け閉めは覚えない（読み込み直すと全部畳んだ形に戻る）。畳んだ行には、初期値と違う設定だけを小さく出す
+  const foldOpen = new Set();
+  const POINT_LABEL = { honbaPts: "本場", notenPts: "罰符", kyotakuPts: "供託" }; // 畳んだ行の要約の名前
+  function foldSums() {
+    const rule = [], look = [];
+    if (settings.start !== Mahjong.START_SCORE) rule.push(`持ち点 ${settings.start.toLocaleString("ja-JP")}`);
+    for (const el of document.querySelectorAll(".pt-input")) { // 本場・罰符・供託（初期値と違うときだけ。0 は「なし」）
+      const name = el.dataset.rule, v = settings[name];
+      if (v !== Mahjong.POINT_RULES[name].def) rule.push(`${POINT_LABEL[name]} ${v ? v.toLocaleString("ja-JP") : "なし"}`);
+    }
+    if (settings.doraStart !== 1) rule.push(`ドラ表示 ${settings.doraStart}枚`);
+    if (!settings.suukan) rule.push("四槓散了 なし");
+    if (!settings.suucha) rule.push("四家立直 なし");
+    if (settings.openHands) look.push("手牌 開ける");
+    if (settings.winFx !== "gold") look.push(`和了の演出 ${$(`#fxSeg [data-v="${settings.winFx}"]`).textContent}`);
+    const seats = settings.rig.seats.map((c, s) => {
+      const a = [];
+      if (c.luck !== 0) a.push(`運 ${LUCK_LABEL[c.luck]}`);
+      if (c.theme !== "none") a.push(`役 ${THEME_LABEL[c.theme]}`);
+      if (c.guard) a.push("放銃しにくく");
+      if (c.dora !== null) a.push(`配牌ドラ ${c.dora}枚`);
+      if (c.ura !== null) a.push(`裏ドラ ${c.ura}枚`);
+      if (c.mult !== 1) a.push(`点数 ×${c.mult}`);
+      if (c.wild) a.push("万能牌");
+      if (c.hand.length) a.push(`配牌 ${c.hand.length}枚`);
+      if (c.shanten !== null) a.push(SHANTEN_LABEL[c.shanten]);
+      if (c.draws.length) a.push(`ツモ ${c.draws.length}枚`);
+      if (c.block.length) a.push(`出ない ${c.block.length}枚`);
+      return a.length ? `${SEAT_LABEL[s]} ${a.join("・")}` : "";
+    }).filter(Boolean);
+    return { rule: rule.join("・"), look: look.join("・"), rig: settings.rig.enabled ? seats.join(" ／ ") : "使わない" };
+  }
+  function drawFolds() {
+    const sums = foldSums();
+    for (const f of document.querySelectorAll("#folds .fold")) {
+      f.classList.toggle("open", foldOpen.has(f.dataset.fold));
+      f.classList.toggle("plain", !!JOIN_CODE); // 参加者の画面は畳まない（出すのは和了の演出の1行だけ）
+      f.querySelector(".fold-sum").textContent = sums[f.dataset.fold];
+    }
+  }
+  $("#folds").addEventListener("click", e => {
+    const bar = e.target.closest(".fold-bar");
+    if (!bar) return;
+    const k = bar.parentElement.dataset.fold;
+    if (foldOpen.has(k)) foldOpen.delete(k); else foldOpen.add(k);
+    drawFolds();
+  });
   const modalRig = mountRig($("#modalRig"), () => { if (table) table.setRig(settings.rig); });
   const chip = (label, name, cls, attr) =>
     `<button type="button" class="chip ${cls || ""}" ${attr || ""}><span class="lab">${label}</span><span class="nm">${name === null ? "CPU" : esc(name)}</span></button>`;
@@ -2396,6 +2492,7 @@
     $("#guestBox").classList.toggle("hidden", !asGuest);
     for (const b of document.querySelectorAll("#lengthSeg button")) b.classList.toggle("on", b.dataset.v === settings.length);
     if (document.activeElement !== $("#startInput")) $("#startInput").value = settings.start; // 打っている途中は書き換えない
+    for (const el of document.querySelectorAll(".pt-input")) if (document.activeElement !== el) el.value = settings[el.dataset.rule];
     for (const b of document.querySelectorAll("#doraSeg button")) b.classList.toggle("on", +b.dataset.v === settings.doraStart);
     for (const b of document.querySelectorAll("#suukanSeg button")) b.classList.toggle("on", (b.dataset.v === "on") === settings.suukan);
     for (const b of document.querySelectorAll("#suuchaSeg button")) b.classList.toggle("on", (b.dataset.v === "on") === settings.suucha);
@@ -2403,6 +2500,7 @@
     $('#cpuSeg [data-v="mortal"]').classList.toggle("hidden", !mortalOk);
     for (const b of document.querySelectorAll("#openSeg button")) b.classList.toggle("on", (b.dataset.v === "open") === settings.openHands);
     for (const b of document.querySelectorAll("#fxSeg button")) b.classList.toggle("on", b.dataset.v === settings.winFx);
+    drawFolds();
     $("#statsBtn").classList.toggle("hidden", !statsRows().length); // 記録が1人分以上あるとき
     reviews = loadReviews();
     $("#reviewBtn").classList.toggle("hidden", !reviews.games.length); // 印を付けた・自動で拾った場面のある対局が1つ以上あるとき（何切る問題はいつも出す）
@@ -2493,8 +2591,17 @@
   $("#startInput").addEventListener("change", e => {
     settings.start = Mahjong.cleanStart(e.target.value === "" ? settings.start : e.target.value);
     e.target.value = settings.start;
-    saveSettings();
+    saveSettings(); drawFolds(); // 畳んだ行の要約の持ち点を合わせる
   });
+  // 本場・ノーテン罰符・立直の供託の点（仕様書 3章）。持ち点と同じく、決めたときに刻みへそろえて欄にも書き戻す（空にしたら前の値のまま）
+  for (const el of document.querySelectorAll(".pt-input")) {
+    el.addEventListener("change", () => {
+      const name = el.dataset.rule;
+      settings[name] = Mahjong.cleanPoint(name, el.value === "" ? settings[name] : el.value);
+      el.value = settings[name];
+      saveSettings(); drawFolds();
+    });
+  }
   $("#cpuSeg").addEventListener("click", e => {
     const b = e.target.closest("button");
     if (!b) return;

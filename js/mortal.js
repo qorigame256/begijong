@@ -14,16 +14,17 @@
  * 記録が作れないとき（牌操作で同じ牌が5枚以上ある・つなぎ直して途中のできごとが飛んだ など）は ok を false にし、次の局の最初まで使わない。
  */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.Mortal = factory();
-})(typeof self !== "undefined" ? self : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./calc.js"));
+  else root.Mortal = factory(root.MJ);
+})(typeof self !== "undefined" ? self : this, function (MJ) {
   "use strict";
 
-  const kindOf = id => (id % 136) >> 2;
-  const isRed = id => { const b = id % 136; return b === 16 || b === 52 || b === 88; };
+  const kindOf = id => (id >= MJ.WILD ? MJ.WILD_KIND : (id % 136) >> 2); // MJ.WILD 以上は万能牌（Mortal は扱えない。tooMany）
+  const isRed = id => { if (id >= MJ.WILD) return false; const b = id % 136; return b === 16 || b === 52 || b === 88; };
   const HONORS = ["E", "S", "W", "N", "P", "F", "C"]; // 東南西北白發中
   function tileStr(id) {
     const k = kindOf(id);
+    if (k === MJ.WILD_KIND) return "?"; // 万能牌（記録に入っても、すぐ tooMany で記録をやめる）
     if (k >= 27) return HONORS[k - 27];
     return (k % 9 + 1) + "mps"[Math.floor(k / 9)] + (isRed(id) ? "r" : "");
   }
@@ -64,7 +65,7 @@
       // 束の中で立直が通っていれば、局の最初の点数と供託へ戻す
       const accepted = after.filter(e => e.t === "riichi");
       const scores = view.scores.slice(), kyotaku = view.kyotaku - accepted.length;
-      for (const e of accepted) scores[e.seat] += 1000;
+      for (const e of accepted) scores[e.seat] += view.kyotakuPts === undefined ? 1000 : view.kyotakuPts; // 立直の供託の点（仕様書 3章。変えられる）
       const tehais = [0, 1, 2, 3].map(() => new Array(13).fill("?"));
       tehais[toM(view, me)] = view.hand.map(tileStr);
       const mScores = [0, 1, 2, 3].map(m => scores[(m + view.chicha) % 4]);
@@ -138,6 +139,8 @@
    */
   function tooMany(view) {
     if ((view.doraInd || []).length > MAX_DORA) return true;
+    // 万能牌（牌操作。仕様書 4章）が手か河に見えている（mjai に書き方が無い）
+    if ((view.hand || []).concat(view.drawn != null ? [view.drawn] : []).some(MJ.isWild) || (view.rivers || []).some(rv => rv.some(e => MJ.isWild(e.id)))) return true;
     let kans = 0;
     for (const ms of view.melds || []) for (const m of ms) if (m.type === "ankan" || m.type === "minkan" || m.type === "kakan") kans++;
     if (kans > MAX_KANS) return true;

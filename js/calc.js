@@ -1,8 +1,8 @@
 /*
  * calc.js — 麻雀の計算: 牌の番号・シャンテン数・和了の形・役・符・点数（雀魂の段位戦ルール）。
  * 出どころ: ../麻雀分析/tools/mj_engine.js（このプロジェクトの隣のフォルダ）の先頭〜pointsText を写したもの（2026-11-17。2026-12-01 の向こうの直し 4757b01 のうちこの範囲の2件——shapeReadings の枚数の確かめ・同じ点数なら役満を先に取る——も入れてある）。
- * 写したあとに足したもの: scoreHand の ctx.tenhou / ctx.chiihou（天和・地和）。
- * 牌の番号（kind）: 萬子 0〜8・筒子 9〜17・索子 18〜26・字牌 27〜33（東南西北白發中）。
+ * 写したあとに足したもの: scoreHand の ctx.tenhou / ctx.chiihou（天和・地和）。万能牌（下の「万能牌」の節。シャンテン数の4つの関数と scoreHand）。
+ * 牌の番号（kind）: 萬子 0〜8・筒子 9〜17・索子 18〜26・字牌 27〜33（東南西北白發中）。34 は万能牌（WILD_KIND。枚数の配列の 35 番目に置く）。
  * ブラウザでは window.MJ、node では require で使う。
  */
 (function (root, factory) {
@@ -183,8 +183,32 @@
     return best - 1;
   }
 
-  /** 4面子1雀頭の形のシャンテン数。c は手の中（副露を除く）の枚数、melds は副露（暗槓を含む）の数。 */
+  // ---------- 万能牌（接待麻雀の牌操作。仕様書 4章） ----------
+  // 牌の番号 WILD + 席（1,000,000 以上。牌操作の写し 136×n＋元の番号 とぶつからない）。種類は WILD_KIND。
+  // 枚数の配列の c[WILD_KIND] に万能牌の枚数を入れると、下のシャンテン数の4つの関数と scoreHand は、万能牌を34種のどれか（5枚目にも）に
+  // 置き換えた中でいちばん良い形で数える。34個の配列（c[34] が無い）は今までどおり。
+  const WILD = 1000000, WILD_KIND = 34;
+  const isWild = id => id >= WILD;
+  /** c に万能牌があれば、34種のどれかに置き換えた中でいちばん小さい f(c) を返す（c は変えずに返す。f が -1 を返したらそこで止める）。 */
+  function withWild(c, f) {
+    if (!c[WILD_KIND]) return f(c);
+    c[WILD_KIND]--;
+    let best = INF;
+    for (let k = 0; k < 34 && best > -1; k++) {
+      c[k]++;
+      const s = withWild(c, f);
+      c[k]--;
+      if (s < best) best = s;
+    }
+    c[WILD_KIND]++;
+    return best;
+  }
+
+  /** 4面子1雀頭の形のシャンテン数。c は手の中（副露を除く）の枚数、melds は副露（暗槓を含む）の数。万能牌（c[34]）も数える。 */
   function regularShanten(c, melds) {
+    return c[WILD_KIND] ? withWild(c, x => plainRegularShanten(x, melds)) : plainRegularShanten(c, melds);
+  }
+  function plainRegularShanten(c, melds) {
     for (let i = 0; i < 34; i++) if (c[i] > 4) return slowRegularShanten(c, melds);
     const AB = combine(tableOf(0, suitCode(c, 0, 9)), tableOf(1, suitCode(c, 9, 9)), tmpAB);
     const CD = combine(tableOf(2, suitCode(c, 18, 9)), tableOf(3, suitCode(c, 27, 7)), tmpCD);
@@ -226,11 +250,13 @@
     return best;
   }
   function chiitoiShanten(c) {
+    if (c[WILD_KIND]) return withWild(c, chiitoiShanten);
     let pairs = 0, kinds = 0;
     for (let i = 0; i < 34; i++) { if (c[i] >= 1) kinds++; if (c[i] >= 2) pairs++; }
     return 6 - pairs + Math.max(0, 7 - kinds);
   }
   function kokushiShanten(c) {
+    if (c[WILD_KIND]) return withWild(c, kokushiShanten);
     let kinds = 0, pair = 0;
     for (const i of YAOCHU) { if (c[i]) kinds++; if (c[i] >= 2) pair = 1; }
     return 13 - kinds - pair;
@@ -491,6 +517,23 @@
    * 和了形でない・役が無いときは null。いちばん点数が高い読み方を返す。
    */
   function scoreHand(hand, ctx) {
+    // 万能牌（c[34]）: 34種のどれかに置き換えて和了形になるもののうち、いちばん高い点で数える（選び方は下の読み方と同じ）。
+    // 何に置き換えたかは結果の wild（種類の配列）に入れる。置き換えた牌はドラ・裏ドラに数えない（仕様書 4章）
+    if (hand.c[WILD_KIND]) {
+      const c = hand.c.slice(), nm = hand.melds.length;
+      c[WILD_KIND]--;
+      let best = null;
+      for (let k = 0; k < 34; k++) {
+        c[k]++;
+        if (shanten(c, nm) === -1) {
+          const res = scoreHand(Object.assign({}, hand, { c: c.slice(), wild: (hand.wild || []).concat([k]) }), ctx);
+          if (res && (!best || res.points > best.points ||
+            (res.points === best.points && (res.yakuman > best.yakuman || (res.yakuman === best.yakuman && res.han > best.han))))) best = res;
+        }
+        c[k]--;
+      }
+      return best;
+    }
     const readings = shapeReadings(hand.c, hand.melds, hand.win, ctx.tsumo, ctx.bakaze, ctx.jikaze);
     if (!readings.length) return null;
     const allC = hand.c.slice();
@@ -505,7 +548,8 @@
     if (!ctx.tsumo && ctx.houtei) situational.push(["河底撈魚", 1]);
     if (ctx.rinshan) situational.push(["嶺上開花", 1]);
     if (ctx.chankan) situational.push(["槍槓", 1]);
-    const countDora = inds => (inds || []).reduce((s, ind) => s + allC[doraOf(ind)], 0);
+    const wild = hand.wild || []; // 万能牌を置き換えた種類（その分はドラに数えない）
+    const countDora = inds => (inds || []).reduce((s, ind) => s + allC[doraOf(ind)] - wild.filter(k => k === doraOf(ind)).length, 0);
     const dora = countDora(ctx.dora), aka = hand.aka || 0;
     // 裏ドラは表示牌（ctx.ura）から数える。期待値の計算では乗った枚数（ctx.uraCount）を直接渡す
     const uraKnown = ctx.riichi && (ctx.ura || ctx.uraCount !== undefined);
@@ -530,6 +574,7 @@
       res.base = basePoints(res.han, res.fu, res.yakuman);
       res.pay = payment(res.base, ctx.oya, ctx.tsumo);
       res.points = res.pay.total;
+      if (wild.length) res.wild = wild.slice();
       // 同じ点数なら役満（九蓮宝燈など）を数え役満より先に取る。そのあと翻の多い読み方
       if (!best || res.points > best.points ||
         (res.points === best.points && (res.yakuman > best.yakuman || (res.yakuman === best.yakuman && res.han > best.han)))) best = res;
@@ -554,7 +599,7 @@
   return {
     HONORS, HONOR_NAMES, FIVES,
     tileIndex, isRed, redSuit, tileString, tileLabel, indexLabel, doraOf, isYaochu, counts34, akaCounts, parseHand,
-    shanten, regularShanten, chiitoiShanten, kokushiShanten, slowRegularShanten,
+    shanten, regularShanten, chiitoiShanten, kokushiShanten, slowRegularShanten, WILD, WILD_KIND, isWild,
     decompositions, shapeReadings, scoreHand, basePoints, payment, pointsText,
   };
 });

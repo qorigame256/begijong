@@ -17,32 +17,6 @@
       <button type="button" data-v="full">全荘戦</button>
     </div>
     <div class="opt-row host-only">
-      <span class="opt-lab">持ち点</span>
-      <input type="number" id="startInput" class="num-input" min="1000" max="1000000" step="1000" inputmode="numeric">
-    </div>
-    <div class="opt-row host-only">
-      <span class="opt-lab">ドラ表示</span>
-      <div class="seg" id="doraSeg">
-        <button type="button" data-v="1">1枚</button>
-        <button type="button" data-v="2">2枚</button>
-        <button type="button" data-v="3">3枚</button>
-      </div>
-    </div>
-    <div class="opt-row host-only">
-      <span class="opt-lab">四槓散了</span>
-      <div class="seg" id="suukanSeg">
-        <button type="button" data-v="on">あり</button>
-        <button type="button" data-v="off">なし</button>
-      </div>
-    </div>
-    <div class="opt-row host-only">
-      <span class="opt-lab">四家立直</span>
-      <div class="seg" id="suuchaSeg">
-        <button type="button" data-v="on">あり</button>
-        <button type="button" data-v="off">なし</button>
-      </div>
-    </div>
-    <div class="opt-row host-only">
       <span class="opt-lab">CPU</span>
       <div class="seg" id="cpuSeg">
         <button type="button" data-v="weak">弱い</button>
@@ -51,20 +25,76 @@
         <button type="button" data-v="mortal" class="hidden">Mortal</button>
       </div>
     </div>
-    <div class="opt-row host-only">
-      <span class="opt-lab">手牌</span>
-      <div class="seg" id="openSeg">
-        <button type="button" data-v="hide">隠す</button>
-        <button type="button" data-v="open">開ける</button>
+    <!-- ふだん変えない設定は、まとまりごとに畳む（仕様書 6.14章）。見出しの行を押すとその場で開く -->
+    <div class="folds" id="folds">
+      <div class="fold host-only" data-fold="rule">
+        <button type="button" class="fold-bar"><span class="fold-ttl">ルール</span><span class="fold-sum"></span><span class="chev"></span></button>
+        <div class="fold-body">
+          <div class="opt-row">
+            <span class="opt-lab">持ち点</span>
+            <input type="number" id="startInput" class="num-input" min="1000" max="1000000" step="1000" inputmode="numeric">
+          </div>
+          <!-- 本場・ノーテン罰符・立直の供託の点（仕様書 3章）。data-rule は game.js の POINT_RULES のキー -->
+          <div class="opt-row">
+            <span class="opt-lab">1本場の点</span>
+            <input type="number" class="num-input pt-input" data-rule="honbaPts" min="0" max="999900" step="300" inputmode="numeric">
+          </div>
+          <div class="opt-row">
+            <span class="opt-lab">ノーテン罰符</span>
+            <input type="number" class="num-input pt-input" data-rule="notenPts" min="0" max="999600" step="600" inputmode="numeric">
+          </div>
+          <div class="opt-row">
+            <span class="opt-lab">立直の供託</span>
+            <input type="number" class="num-input pt-input" data-rule="kyotakuPts" min="0" max="1000000" step="100" inputmode="numeric">
+          </div>
+          <div class="opt-row">
+            <span class="opt-lab">ドラ表示</span>
+            <div class="seg" id="doraSeg">
+              <button type="button" data-v="1">1枚</button>
+              <button type="button" data-v="2">2枚</button>
+              <button type="button" data-v="3">3枚</button>
+            </div>
+          </div>
+          <div class="opt-row">
+            <span class="opt-lab">四槓散了</span>
+            <div class="seg" id="suukanSeg">
+              <button type="button" data-v="on">あり</button>
+              <button type="button" data-v="off">なし</button>
+            </div>
+          </div>
+          <div class="opt-row">
+            <span class="opt-lab">四家立直</span>
+            <div class="seg" id="suuchaSeg">
+              <button type="button" data-v="on">あり</button>
+              <button type="button" data-v="off">なし</button>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
-    <div class="opt-row">
-      <span class="opt-lab">和了の演出</span>
-      <div class="seg" id="fxSeg">
-        <button type="button" data-v="gold">金の光</button>
-        <button type="button" data-v="sakura">桜</button>
-        <button type="button" data-v="flame">炎</button>
-        <button type="button" data-v="thunder">雷</button>
+      <div class="fold" data-fold="look">
+        <button type="button" class="fold-bar"><span class="fold-ttl">表示</span><span class="fold-sum"></span><span class="chev"></span></button>
+        <div class="fold-body">
+          <div class="opt-row host-only">
+            <span class="opt-lab">手牌</span>
+            <div class="seg" id="openSeg">
+              <button type="button" data-v="hide">隠す</button>
+              <button type="button" data-v="open">開ける</button>
+            </div>
+          </div>
+          <div class="opt-row">
+            <span class="opt-lab">和了の演出</span>
+            <div class="seg" id="fxSeg">
+              <button type="button" data-v="gold">金の光</button>
+              <button type="button" data-v="sakura">桜</button>
+              <button type="button" data-v="flame">炎</button>
+              <button type="button" data-v="thunder">雷</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="fold wide host-only" data-fold="rig">
+        <button type="button" class="fold-bar"><span class="fold-ttl">牌操作</span><span class="fold-sum"></span><span class="chev"></span></button>
+        <div class="fold-body"><div id="homeRig"></div></div>
       </div>
     </div>
     <div id="homePills" class="home-pills">
@@ -73,7 +103,6 @@
       <button type="button" id="drillBtn" class="pill">何切る問題</button>
     </div>
     <div id="roomBox" class="host-only"></div>
-    <div id="homeRig" class="host-only"></div>
     <div class="home-btns host-only">
       <button type="button" id="startBtn" class="bigbtn">対局開始</button>
       <button type="button" id="roomBtn" class="bigbtn ghost">部屋を作る</button>
