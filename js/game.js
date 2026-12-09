@@ -89,13 +89,14 @@
   class Game {
     /**
      * opts: {length: "east"|"south"|"full", start: 持ち点, doraStart: 局の始めのドラ表示牌の枚数（1〜3）, suukan: 四槓散了あり（false でなし）,
-     *        seed, names: [4], rig: 牌操作の設定（rig.js）, chicha: 起家の席}
+     *        suucha: 四家立直の途中流局あり（false でなし）, seed, names: [4], rig: 牌操作の設定（rig.js）, chicha: 起家の席}
      */
     constructor(opts = {}) {
       this.length = cleanLength(opts.length);
       this.start = cleanStart(opts.start === undefined ? START_SCORE : opts.start);
       this.doraStart = cleanDoraStart(opts.doraStart);
       this.suukan = opts.suukan !== false;
+      this.suucha = opts.suucha !== false;
       this.goal = this.start + GOAL_OVER;
       this.seed = opts.seed !== undefined ? opts.seed >>> 0 : (Math.random() * 4294967296) >>> 0;
       this.rng = mulberry32(this.seed);
@@ -433,7 +434,7 @@
         this.scores[seat] -= 1000;
         this.kyotaku++;
         this._emit({ t: "riichi", seat });
-        if (r.riichi.every(x => x > 0)) { this._abort("suucha"); return false; }
+        if (this.suucha && r.riichi.every(x => x > 0)) { this._abort("suucha"); return false; }
       }
       if (r.noCalls && r.river.every(v => v.length === 1)) {
         const k0 = kindOf(r.river[0][0].id);
@@ -711,7 +712,7 @@
       const v = {
         seat, names: this.names, scores: this.scores.slice(), chicha: this.chicha, oya: this.oya,
         bakaze: this.bakaze, kyoku: this.kyoku, honba: this.honba, kyotaku: this.kyotaku,
-        phase: this.phase, length: this.length, start: this.start, doraStart: this.doraStart, suukan: this.suukan,
+        phase: this.phase, length: this.length, start: this.start, doraStart: this.doraStart, suukan: this.suukan, suucha: this.suucha,
         options: this.pending[seat] && !(seat in this.responses) ? this.pending[seat] : null,
         result: this.result, final: this.final,
       };

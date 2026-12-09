@@ -57,7 +57,7 @@
         const seats = [0, 1, 2, 3].map(s => cleanAssist(Array.isArray(o.assistSeats) ? o.assistSeats[s] : null));
         if (!Array.isArray(o.assistSeats) && o.assist === false) for (const [k] of ASSIST_GROUPS) seats[0][k] = false; // 前の版の「アシストを使う」が切
         return {
-          length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), doraStart: Mahjong.cleanDoraStart(o.doraStart), suukan: o.suukan !== false,
+          length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), doraStart: Mahjong.cleanDoraStart(o.doraStart), suukan: o.suukan !== false, suucha: o.suucha !== false,
           rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
           cpu: Cpu.LEVELS.includes(o.cpu) || o.cpu === "mortal" ? o.cpu : "normal", openHands: o.openHands === true,
           sound: Sound.LEVELS.includes(o.sound) ? o.sound : "all", mortal: o.mortal === true, winFx: WIN_FX.includes(o.winFx) ? o.winFx : "gold",
@@ -65,7 +65,7 @@
         };
       }
     } catch (e) { /* 読めなければ既定 */ }
-    return { length: "south", start: Mahjong.START_SCORE, doraStart: 1, suukan: true, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy" };
+    return { length: "south", start: Mahjong.START_SCORE, doraStart: 1, suukan: true, suucha: true, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy" };
   }
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* 保存できなくても続ける */ }
@@ -2077,7 +2077,7 @@
     stopTable();
     $("#openModal").classList.add("hidden"); // 前の対局の終局で開いたままの「手牌を開ける」の窓を、「もう一度」の対局へ持ち越さない
     mode = room ? "host" : "solo";
-    const game = { length: settings.length, start: settings.start, doraStart: settings.doraStart, suukan: settings.suukan, rig: settings.rig };
+    const game = { length: settings.length, start: settings.start, doraStart: settings.doraStart, suukan: settings.suukan, suucha: settings.suucha, rig: settings.rig };
     if (PARAMS.has("seed")) game.seed = +PARAMS.get("seed");
     const humans = [0];
     lastRated = null; // 前の対局の増減を、この対局の終局の板に出さない
@@ -2390,6 +2390,7 @@
     if (document.activeElement !== $("#startInput")) $("#startInput").value = settings.start; // 打っている途中は書き換えない
     for (const b of document.querySelectorAll("#doraSeg button")) b.classList.toggle("on", +b.dataset.v === settings.doraStart);
     for (const b of document.querySelectorAll("#suukanSeg button")) b.classList.toggle("on", (b.dataset.v === "on") === settings.suukan);
+    for (const b of document.querySelectorAll("#suuchaSeg button")) b.classList.toggle("on", (b.dataset.v === "on") === settings.suucha);
     for (const b of document.querySelectorAll("#cpuSeg button")) b.classList.toggle("on", b.dataset.v === cpuLevel());
     $('#cpuSeg [data-v="mortal"]').classList.toggle("hidden", !mortalOk);
     for (const b of document.querySelectorAll("#openSeg button")) b.classList.toggle("on", (b.dataset.v === "open") === settings.openHands);
@@ -2503,6 +2504,13 @@
     const b = e.target.closest("button");
     if (!b) return;
     settings.suukan = b.dataset.v === "on";
+    saveSettings(); drawHome();
+  });
+  // 四家立直の入・切（仕様書 3章）。なしなら4人目の立直でも流局せず続ける
+  $("#suuchaSeg").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    settings.suucha = b.dataset.v === "on";
     saveSettings(); drawHome();
   });
   // 手牌を開ける（仕様書 6.7章）。はじめの画面と、対局中の右上のボタン（部屋主・1人用だけ）。対局中に変えたらすぐ効く
