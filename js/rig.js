@@ -21,6 +21,7 @@
  *            配牌の指定・役牌テーマで先に入った牌も数え、残りの抽選で合わせる。テーマ・出ない牌に合う牌で足りなければ、いちばん近い枚数。
  *     ura    裏ドラの乗る枚数（null おまかせ・0〜4）。この席が立直して和了ったとき、裏ドラ表示牌を和了った手に合わせて選び直す（fixUra。
  *            カンで表示牌が増えていれば合計で数える。合わせられなければ、いちばん近い枚数）。
+ *     mult   満貫以上の点数の倍率（MULTS の値。1 ふつう）。この席が満貫以上を和了ったときにもらう点に掛ける（limitRate。game.js の _win が使う。仕様書 4章）。
  *   hand と draws は同じ牌を何枚でも書ける。袋に残っていない牌は写し（_extra。番号 136 以上）を作り、
  *   代わりに袋から別の牌を1枚抜く（山の枚数は変えない）。写しは配牌の指定・ツモの予約のときだけ作る。
  */
@@ -66,10 +67,11 @@
   const SHANTENS = [0, 1, 2, 3, 4, 5]; // 配牌のシャンテン数として選べる値
   const DORAS = [0, 1, 2, 3, 4, 5, 6, 7]; // 配牌ドラの枚数として選べる値（表ドラ4枚＋赤3枚まで。本人決定 2026-12-08）
   const URAS = [0, 1, 2, 3, 4]; // 裏ドラの乗る枚数として選べる値（本人決定 2026-12-08）
+  const MULTS = [0.5, 1, 1.5, 2]; // 満貫以上の点数の倍率として選べる値（本人決定 2026-12-09）
   const THEMES = ["none", "tanyao", "honitsu", "chinitsu", "toitoi", "yakuhai"];
   const SUITS = ["auto", "m", "p", "s"];
 
-  function defaultSeat() { return { luck: 0, theme: "none", suit: "auto", guard: false, shanten: null, hand: [], draws: [], block: [], dora: null, ura: null }; }
+  function defaultSeat() { return { luck: 0, theme: "none", suit: "auto", guard: false, shanten: null, hand: [], draws: [], block: [], dora: null, ura: null, mult: 1 }; }
   function defaultConfig() {
     return { enabled: true, showToAll: false, seats: [defaultSeat(), defaultSeat(), defaultSeat(), defaultSeat()] };
   }
@@ -92,6 +94,7 @@
       if (SHANTENS.includes(src.shanten)) dst.shanten = src.shanten;
       if (DORAS.includes(src.dora)) dst.dora = src.dora;
       if (URAS.includes(src.ura)) dst.ura = src.ura;
+      if (MULTS.includes(src.mult)) dst.mult = src.mult;
       if (Array.isArray(src.hand)) dst.hand = src.hand.filter(validSpec).slice(0, 13);
       if (Array.isArray(src.draws)) dst.draws = src.draws.filter(validSpec).slice(0, 18);
       if (Array.isArray(src.block)) dst.block = src.block.filter(sp => validSpec(sp) && !MJ.isRed(sp)).filter((sp, i, a) => a.indexOf(sp) === i).slice(0, 34);
@@ -103,7 +106,7 @@
   /** その席に何か操作が入っているか。 */
   function seatActive(cfg) {
     return cfg.luck !== 0 || cfg.theme !== "none" || cfg.guard || cfg.shanten !== null || cfg.hand.length > 0 || cfg.draws.length > 0 || cfg.block.length > 0 ||
-      cfg.dora !== null || cfg.ura !== null;
+      cfg.dora !== null || cfg.ura !== null || cfg.mult !== 1;
   }
 
   class Rig {
@@ -183,24 +186,31 @@
     }
     /**
      * 配牌ドラの指定（wants: [{s, n, allow, blocked}]）に合わせられる1枚目のドラ表示牌を袋から決めて取る。
-     * 合わせられる = どの席も、先に手に入った牌（配牌の指定・役牌テーマ）のドラが n 枚以下で、足りない分のドラの牌が、その席のテーマ・出ない牌に合って袋に残る
-     * （全部の席の足りない分の合計も袋に残る）。合わせられる表示牌が無ければ、でたらめに取る。
+     * 合わせられる = どの席も、先に手に入った牌（配牌の指定・役牌テーマ）のドラが n 枚以下で、足りない分のドラの牌が、手の空き（13 − 先に入った枚数）に収まり、
+     * その席のテーマ・出ない牌に合って袋に残る（全部の席の足りない分の合計も袋に残る）。
+     * 合わせられる表示牌が無ければ、各席の指定とのずれの合計がいちばん小さい表示牌から選ぶ（仕様書 4章「いちばん近い枚数」）。
+     * 手の空きを数えないと、13枚とも指定した席で「あとで引いて足す」前提の表示牌を選び、指定より少なくなる。
      */
     _pickDora(game, wants) {
       const pool = game.r.pool, free = this._free(pool);
-      const fits = cand => {
+      const gapOf = cand => {
         const d = MJ.doraOf(kindOf(cand));
-        let total = 0;
+        let gap = 0, total = 0;
         for (const { s, n, allow, blocked } of wants) {
-          const have = game.r.hands[s].filter(t => isDoraTile(t, d)).length;
-          if (have > n) return false;
+          const hand = game.r.hands[s], have = hand.filter(t => isDoraTile(t, d)).length;
+          if (have >= n) { gap += have - n; continue; }
           const supply = free.filter(t => t !== cand && isDoraTile(t, d) && (!allow || allow(kindOf(t))) && !(blocked && blocked.has(kindOf(t)))).length;
-          if (supply < n - have) return false;
-          total += n - have;
+          const add = Math.min(n - have, Math.max(0, 13 - hand.length), supply);
+          gap += n - have - add;
+          total += add;
         }
-        return free.filter(t => t !== cand && isDoraTile(t, d)).length >= total;
+        return gap + Math.max(0, total - free.filter(t => t !== cand && isDoraTile(t, d)).length);
       };
-      const ok = free.filter(fits), list = ok.length ? ok : free;
+      let best = Infinity, list = [];
+      for (const t of free) {
+        const g = gapOf(t);
+        if (g < best) { best = g; list = [t]; } else if (g === best) list.push(t);
+      }
       return this._takeId(pool, list[this._rand(list.length)]);
     }
     /**
@@ -251,6 +261,8 @@
       });
     }
     get active() { return this.config.enabled && this.config.seats.some(seatActive); }
+    /** 席 seat が満貫以上を和了ったときにもらう点の倍率（「使う」を外していれば 1）。 */
+    limitRate(seat) { return this.config.enabled ? this.config.seats[seat].mult : 1; }
 
     _rand(n) { return Math.floor(this.rng() * n); }
     _take(pool, index) {
@@ -522,6 +534,7 @@
   Rig.SHANTENS = SHANTENS;
   Rig.DORAS = DORAS;
   Rig.URAS = URAS;
+  Rig.MULTS = MULTS;
   Rig.THEMES = THEMES;
   Rig.SUITS = SUITS;
   return Rig;

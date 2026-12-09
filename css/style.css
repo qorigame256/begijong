@@ -554,6 +554,8 @@ button { font-family: inherit; color: inherit; }
   background-image: linear-gradient(90deg, #a3adb9 0%, #dfe5ec 18%, #ffffff 26%, #aab4c0 40%, #eef2f6 58%, #ffffff 66%, #b4bdc8 82%, #a3adb9 100%);
   background-size: 200% 100%; animation: silver 2.6s linear infinite; filter: drop-shadow(0 0 7px rgba(225, 238, 255, .85));
 }
+/* 牌操作の満貫以上の倍率（仕様書 4章）。満貫などの文字のすぐ右に小さく */
+.res-total .lim-rate { margin-left: 6px; font-weight: 900; font-size: 18px; color: var(--gold2); }
 /* 絵の幅（200%）の 200% だけずらすと、繰り返しの1周ぶんになって継ぎ目なく回る（絵の両端は同じ色） */
 @keyframes silver { from { background-position: 0% 0; } to { background-position: 200% 0; } }
 .res-head { text-align: center; font-family: var(--serif); font-weight: 900; font-size: 34px; letter-spacing: .3em; text-indent: .3em; margin-bottom: 14px; color: var(--gold2); }
@@ -642,6 +644,10 @@ button { font-family: inherit; color: inherit; }
   .rig .seg.luck button:nth-child(n + 5) { border-top: 1px solid rgba(216, 181, 106, .25); }
 }
 .rig .tiles-row select { flex: none; font-size: 13px; padding: 4px 6px; }
+/* CPU まとめて（仕様書 4章）。席の並びの先頭に横いっぱいで置き、行は横に詰めて折り返す */
+.rig-all { grid-column: 1 / -1; border-color: rgba(216, 181, 106, .35); background: rgba(216, 181, 106, .06); }
+.rig-all .rows { display: flex; flex-wrap: wrap; align-items: center; gap: 0 26px; }
+.rig-all .row { flex-wrap: wrap; }
 /* 和了率の目安の小窓 */
 .rig-head { position: relative; }
 .rig .rates-btn.on { border-color: #ffe08a; color: #fff3cf; }

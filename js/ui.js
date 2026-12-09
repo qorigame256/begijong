@@ -125,6 +125,10 @@
   const SHANTEN_LABEL = { "0": "テンパイ", "1": "1シャンテン", "2": "2シャンテン", "3": "3シャンテン", "4": "4シャンテン", "5": "5シャンテン" };
   const THEME_LABEL = { none: "なし", tanyao: "タンヤオ", honitsu: "ホンイツ", chinitsu: "チンイツ", toitoi: "トイトイ", yakuhai: "役牌" };
   const SUIT_LABEL = { auto: "色おまかせ", m: "萬子", p: "筒子", s: "索子" };
+  const MULT_LABEL = m => `満貫以上 ×${m}${m === 1 ? "（ふつう）" : ""}`;
+  const MIX = {}; // 「CPU まとめて」で、CPU の席の値がそろっていない項目
+  /** 「CPU まとめて」が変える席（自分の席以外で、部屋に人が座っていない席。仕様書 4章） */
+  const cpuSeats = () => [1, 2, 3].filter(s => !guestNameAt(s));
   const FIELD_MAX = { hand: 13, draws: 18, block: 34 };
   const PALETTE = ["m", "p", "s"].map(s => {
     const out = [];
@@ -180,11 +184,43 @@
             <select data-k="dora"><option value="">配牌ドラ おまかせ</option>${Rig.DORAS.map(n => `<option value="${n}" ${c.dora === n ? "selected" : ""}>配牌ドラ ${n}枚</option>`).join("")}</select>
             <select data-k="ura"><option value="">裏ドラ おまかせ</option>${Rig.URAS.map(n => `<option value="${n}" ${c.ura === n ? "selected" : ""}>裏ドラ ${n}枚</option>`).join("")}</select>
           </div>
+          <div class="row"><span class="lab">点数</span>
+            <select data-k="mult">${Rig.MULTS.map(m => `<option value="${m}" ${c.mult === m ? "selected" : ""}>${MULT_LABEL(m)}</option>`).join("")}</select>
+          </div>
           ${row("hand", "配牌")}
           ${row("draws", "ツモ")}
           ${row("block", "出ない")}
         </section>`;
       };
+      // CPU まとめて（本人の注文 2026-12-09。仕様書 4章）: 変えると CPU の席全部に入る。席の値がそろっていない項目は「ばらばら」（何も選ばない形）で出す
+      const allHtml = ts => {
+        const pick = k => { const a = ts.map(s => cfg.seats[s][k]); return a.every(x => x === a[0]) ? a[0] : MIX; };
+        const sel = (k, cur, opts) => `<select data-k="${k}">${cur === MIX ? '<option value="mix" selected disabled>ばらばら</option>' : ""}${opts.map(([val, lab]) =>
+          `<option value="${val}" ${cur !== MIX && String(cur === null ? "" : cur) === String(val) ? "selected" : ""}>${lab}</option>`).join("")}</select>`;
+        const luck = pick("luck"), theme = pick("theme"), guards = ts.filter(s => cfg.seats[s].guard).length;
+        const needSuit = theme === "honitsu" || theme === "chinitsu";
+        return `<section class="rig-seat rig-all" data-seat="all">
+          <h3>CPU まとめて<span class="who">${ts.map(s => SEAT_LABEL[s]).join("・")}</span></h3>
+          <div class="rows">
+            <div class="row"><span class="lab">運</span><div class="seg luck">${Rig.LUCKS.map(l =>
+              `<button type="button" data-luck="${l}" class="${luck === l ? "on" : ""}">${LUCK_LABEL[l]}</button>`).join("")}</div></div>
+            <div class="row"><span class="lab">役</span>
+              ${sel("theme", theme, Rig.THEMES.map(t => [t, THEME_LABEL[t]]))}
+              ${needSuit ? sel("suit", pick("suit"), Rig.SUITS.map(t => [t, SUIT_LABEL[t]])) : ""}
+              <label class="chk"><input type="checkbox" data-k="guard" ${guards === ts.length ? "checked" : ""} ${guards && guards < ts.length ? "data-mixed" : ""}>放銃しにくく</label>
+            </div>
+            <div class="row"><span class="lab">ドラ</span>
+              ${sel("dora", pick("dora"), [["", "配牌ドラ おまかせ"]].concat(Rig.DORAS.map(n => [n, `配牌ドラ ${n}枚`])))}
+              ${sel("ura", pick("ura"), [["", "裏ドラ おまかせ"]].concat(Rig.URAS.map(n => [n, `裏ドラ ${n}枚`])))}
+            </div>
+            <div class="row"><span class="lab">配牌</span>
+              ${sel("shanten", pick("shanten"), [["", "近さおまかせ"]].concat(Rig.SHANTENS.map(n => [n, SHANTEN_LABEL[n]])))}
+              ${sel("mult", pick("mult"), Rig.MULTS.map(m => [m, MULT_LABEL(m)]))}
+            </div>
+          </div>
+        </section>`;
+      };
+      const cpus = cpuSeats();
       root.innerHTML = `<div class="rig ${cfg.enabled ? "" : "off"}">
         <div class="rig-head">
           <span class="ttl">牌操作</span>
@@ -198,13 +234,15 @@
             <div class="rates-note">1局あたり・CPU が打った場合の目安</div>
           </div>` : ""}
         </div>
-        <div class="rig-seats">${cfg.seats.map(seatHtml).join("")}</div>
+        <div class="rig-seats">${cpus.length ? allHtml(cpus) : ""}${cfg.seats.map(seatHtml).join("")}</div>
         ${active ? `<div class="palette">
           <div class="bulk">${BULK.map((b, i) => `<button type="button" class="pill" data-bulk="${i}">${b[0]}</button>`).join("")}</div>
           ${PALETTE.map(g => `<div class="grp">${g.map(sp => specTile(sp, addable(sp) ? "" : "used", `data-spec="${sp}"`)).join("")}</div>`).join("")}</div>` : ""}
       </div>`;
+      for (const el of root.querySelectorAll("[data-mixed]")) el.indeterminate = true; // 「CPU まとめて」の放銃しにくくが一部の席だけ入
     }
     function changed() { saveSettings(); if (onChange) onChange(); draw(); }
+    const targetsOf = seatEl => (seatEl.dataset.seat === "all" ? cpuSeats() : [+seatEl.dataset.seat]); // 変える席（「CPU まとめて」は CPU の席全部）
     root.addEventListener("click", e => {
       const cfg = settings.rig;
       const rt = e.target.closest("[data-rates]");
@@ -231,9 +269,10 @@
       }
       const seatEl = e.target.closest(".rig-seat");
       if (!seatEl) return;
-      const s = +seatEl.dataset.seat, c = cfg.seats[s];
       const luck = e.target.closest("[data-luck]");
-      if (luck) { c.luck = +luck.dataset.luck; return changed(); }
+      if (luck) { for (const t of targetsOf(seatEl)) cfg.seats[t].luck = +luck.dataset.luck; return changed(); }
+      if (seatEl.dataset.seat === "all") return;
+      const s = +seatEl.dataset.seat, c = cfg.seats[s];
       const clr = e.target.closest("[data-clear]");
       if (clr) { c[clr.dataset.clear] = []; return changed(); }
       const rowEl = e.target.closest(".tiles-row");
@@ -249,9 +288,10 @@
       if (el.dataset.g) { cfg[el.dataset.g] = el.checked; return changed(); }
       const seatEl = el.closest(".rig-seat");
       if (!seatEl || !el.dataset.k) return;
-      const c = cfg.seats[+seatEl.dataset.seat];
-      if (["shanten", "dora", "ura"].includes(el.dataset.k)) c[el.dataset.k] = el.value === "" ? null : +el.value; // 「おまかせ」は null
-      else c[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value;
+      const k = el.dataset.k;
+      const val = ["shanten", "dora", "ura"].includes(k) ? (el.value === "" ? null : +el.value) // 「おまかせ」は null
+        : k === "mult" ? +el.value : el.type === "checkbox" ? el.checked : el.value;
+      for (const t of targetsOf(seatEl)) cfg.seats[t][k] = val;
       changed();
     });
     draw();
@@ -638,16 +678,18 @@
     const rows = [cells.slice(0, 6), cells.slice(6, 12), cells.slice(12)];
     return `<div class="river">${rows.map(r => `<div class="row">${r.join("")}</div>`).join("")}</div>`;
   }
-  function meldHtml(m, seat, cls) {
+  /** 副露を描く。dc は牌に足すドラの光のクラス（id → " dora" | ""。本人の注文 2026-12-09「副露牌にもドラの光」）。結果の板は手牌と同じく光らせないので渡さない */
+  function meldHtml(m, seat, cls, dc) {
+    const d = dc || (() => "");
     if (m.type === "ankan") {
       const t = m.tiles.slice().sort((a, b) => (isRed(b) ? 1 : 0) - (isRed(a) ? 1 : 0));
-      return `<div class="meld ${cls || ""}">${back()}${tile(t[0])}${tile(t[1])}${back()}</div>`;
+      return `<div class="meld ${cls || ""}">${back()}${tile(t[0], d(t[0]))}${tile(t[1], d(t[1]))}${back()}</div>`;
     }
     const rel = (m.from - seat + 4) % 4; // 3 = 上家（左）・2 = 対面・1 = 下家（右）
     const own = m.tiles.filter(t => t !== m.called && t !== m.added);
     const calledHtml = m.type === "kakan"
-      ? `<div class="stack">${tile(m.added, "side")}${tile(m.called, "side")}</div>` : tile(m.called, "side");
-    const parts = own.map(t => tile(t));
+      ? `<div class="stack">${tile(m.added, "side" + d(m.added))}${tile(m.called, "side" + d(m.called))}</div>` : tile(m.called, "side" + d(m.called));
+    const parts = own.map(t => tile(t, d(t)));
     parts.splice(rel === 3 ? 0 : rel === 2 ? 1 : own.length, 0, calledHtml);
     return `<div class="meld ${cls || ""}">${parts.join("")}</div>`;
   }
@@ -728,7 +770,7 @@
       <div class="plate ${seat === v.oya ? "oya" : ""} ${turn ? "turn" : ""}${oyaFx}"><span class="wind">${wind}</span>${score}</div>
       <div class="stick-slot"></div>${stick}
       <div class="hand">${hand}</div>
-      <div class="melds">${v.melds[seat].map(m => meldHtml(m, seat)).join("")}</div>
+      <div class="melds">${v.melds[seat].map(m => meldHtml(m, seat, "", id => (isDora(id, dora) ? " dora" : ""))).join("")}</div>
       ${pos !== 0 && mode !== "solo" ? `<div class="pname"><span>${esc(v.names[seat])}</span></div>` : ""}
     </div>`;
   }
@@ -1328,7 +1370,8 @@
     return "";
   }
   /** 和了の点数（本場・供託を除く）。ツモも3人から受け取る合計を出す（誰がいくら払ったかは下の点数の表に出る）。 */
-  const pointsText = w => [String(MJ.payment(w.base, w.oya, w.tsumo).total), "点"];
+  // 牌操作の満貫以上の倍率（仕様書 4章）を掛けたあとの点は w.points（無ければ倍率の無い前の版の部屋主から届いた結果）
+  const pointsText = w => [String(Number.isFinite(w.points) ? w.points : MJ.payment(w.base, w.oya, w.tsumo).total), "点"];
   function scoresHtml(res, tags) {
     const cells = [0, 1, 2, 3].map(pos => {
       const s = (ME + pos) % 4, d = Number(res.deltas[s]), to = Number(res.after[s]); // 参加者には部屋主から届いた値なので、数として出す（文字を HTML として読ませない）
@@ -1387,7 +1430,9 @@
     const name = limitName(w);
     const [pts, unit] = pointsText(w);
     // 満貫〜役満の文字の色（本人の注文 2026-11-27。style.css の .lim）。数え役満も役満と同じ見た目
-    const lim = !name ? "" : `<span class="lim ${w.yakuman || w.han >= 13 ? "yakuman" : { 満貫: "mangan", 跳満: "haneman", 倍満: "baiman", 三倍満: "sanbaiman" }[name]}">${name}</span>`;
+    const rate = Number(w.rate) > 0 && Number(w.rate) !== 1 ? Number(w.rate) : 0; // 牌操作の満貫以上の倍率（参加者には届いた値なので数にして出す）
+    const lim = !name ? "" : `<span class="lim ${w.yakuman || w.han >= 13 ? "yakuman" : { 満貫: "mangan", 跳満: "haneman", 倍満: "baiman", 三倍満: "sanbaiman" }[name]}">${name}</span>` +
+      (rate ? `<span class="lim-rate">×${rate}</span>` : "");
     const head = w.yakuman ? lim : `${w.fu}符${w.han}飜${lim ? "　" + lim : ""}`;
     return `<div class="res-win">
       <div class="res-title"><span class="how">${w.tsumo ? "ツモ" : "ロン"}</span><span class="who">${esc(v.names[w.seat])}</span>
@@ -1628,7 +1673,7 @@
       return `<div class="rv-seat ${s === me ? "me" : ""} ${s !== me && oth.has(s) ? "has-oh" : ""}"><div class="rv-who"><span class="lab">${lab}</span>
         <span class="wd">${WIND[(s - sv.oya + 4) % 4]}</span><span class="nm">${esc(sv.names[s])}</span><span class="sc">${sv.scores[s]}</span>
         ${sv.riichi[s] ? '<span class="rc">リーチ</span>' : ""}</div>
-        ${s === me ? "" : othHtml(s)}<div class="rv-river">${river}</div>${sv.melds[s].length ? `<div class="rv-melds">${sv.melds[s].map(m => meldHtml(m, s)).join("")}</div>` : ""}</div>`;
+        ${s === me ? "" : othHtml(s)}<div class="rv-river">${river}</div>${sv.melds[s].length ? `<div class="rv-melds">${sv.melds[s].map(m => meldHtml(m, s, "", dc)).join("")}</div>` : ""}</div>`;
     };
     return [3, 2, 1].map(pos => seatLine((me + pos) % 4, SEAT_LABEL[pos])).join("") + seatLine(me, SEAT_LABEL[0]);
   }
@@ -1661,7 +1706,7 @@
         <div class="river">${rows.map(r => `<div class="row">${r.join("")}</div>`).join("")}</div>
         <div class="plate ${s === sv.oya ? "oya" : ""} ${s === me ? "turn" : ""}"><span class="wind">${WIND[(s - sv.oya + 4) % 4]}</span><span class="score">${sv.scores[s]}</span></div>
         <div class="stick-slot"></div>${sv.riichi[s] ? '<div class="stick"></div>' : ""}
-        <div class="melds">${sv.melds[s].map(m => meldHtml(m, s)).join("")}</div>
+        <div class="melds">${sv.melds[s].map(m => meldHtml(m, s, "", dc)).join("")}</div>
       </div>`;
     };
     let seats = "";

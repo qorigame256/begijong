@@ -549,23 +549,27 @@
         }
         const paoN = paoParts.reduce((s, p) => s + p[1], 0);
         const restBase = res.yakuman ? 8000 * (res.yakuman - paoN) : res.base;
+        // 牌操作の満貫以上の倍率（仕様書 4章）。満貫以上の和了の点に掛け、払う人ごとに 100点単位に切り上げる。本場・供託には掛けない
+        const rate = res.yakuman || res.base >= 2000 ? this.rig.limitRate(seat) : 1;
+        const up = amt => Math.ceil(Math.round(amt * rate) / 100) * 100;
         const move = (from, to, amt) => { d[from] -= amt; d[to] += amt; };
         if (info.tsumo) {
           if (restBase > 0) {
             const pay = MJ.payment(restBase, isOya, true);
-            for (let o = 0; o < 4; o++) if (o !== seat) move(o, seat, isOya ? pay.each : o === oya ? pay.oya : pay.ko);
+            for (let o = 0; o < 4; o++) if (o !== seat) move(o, seat, up(isOya ? pay.each : o === oya ? pay.oya : pay.ko));
           }
-          for (const [p, n] of paoParts) move(p, seat, MJ.payment(8000 * n, isOya, false).total);
+          for (const [p, n] of paoParts) move(p, seat, up(MJ.payment(8000 * n, isOya, false).total));
           if (paoParts.length) move(paoParts[0][0], seat, 300 * hb);
           else for (let o = 0; o < 4; o++) if (o !== seat) move(o, seat, 100 * hb);
         } else {
-          if (restBase > 0) move(info.from, seat, MJ.payment(restBase, isOya, false).total);
+          if (restBase > 0) move(info.from, seat, up(MJ.payment(restBase, isOya, false).total));
           for (const [p, n] of paoParts) {
-            const amt = MJ.payment(8000 * n, isOya, false).total;
+            const amt = up(MJ.payment(8000 * n, isOya, false).total);
             move(p, seat, amt / 2); move(info.from, seat, amt / 2);
           }
           move(paoParts.length ? paoParts[0][0] : info.from, seat, 300 * hb);
         }
+        const points = d[seat] - 300 * hb; // 和了の点（倍率を掛けたあと。本場・供託を除く）
         if (i === 0) d[seat] += this.kyotaku * 1000;
         for (let o = 0; o < 4; o++) deltas[o] += d[o];
         wins.push({
@@ -574,6 +578,7 @@
           melds: r.melds[seat].map(copyMeld),
           riichi: r.riichi[seat] > 0, oya: isOya,
           yaku: res.yaku, han: res.han, fu: res.fu, yakuman: res.yakuman, base: res.base,
+          rate, points, // 満貫以上の倍率（1 ならふつう）と和了の点。結果の板が「×2」などと点数に使う
           gain: d[seat],
         });
       });
