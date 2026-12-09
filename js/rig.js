@@ -18,6 +18,7 @@
  *            入れられる牌がほかに無いときだけ来る）。ほかの席には来る。
  *     dora   配牌ドラの枚数（null おまかせ・0〜7）。配牌の13枚のうちドラの牌（表ドラの種類と赤5。画面で光る牌）をこの枚数にする。
  *            どれかの席が指定していると、配る前に1枚目のドラ表示牌を決める（preDora。game.js の _flipDora が使う）。
+ *            局の始めの表示牌が2枚以上なら、2枚目からは配ったあとに枚数を崩さない表示牌を選ぶ（startDora）。光る牌は始めの表示牌の全部で数える。
  *            配牌の指定・役牌テーマで先に入った牌も数え、残りの抽選で合わせる。テーマ・出ない牌に合う牌で足りなければ、いちばん近い枚数。
  *     ura    裏ドラの乗る枚数（null おまかせ・0〜4）。この席が立直して和了ったとき、裏ドラ表示牌を和了った手に合わせて選び直す（fixUra。
  *            カンで表示牌が増えていれば合計で数える。合わせられなければ、いちばん近い枚数）。
@@ -119,6 +120,7 @@
       this.pool = null;
       this.extraSeq = 1; // 写しの番号の通し（136 × extraSeq + 元の番号）
       this.preDora = null; // 配牌ドラの指定のために、配る前に決めた1枚目のドラ表示牌（firstDora で渡す）
+      this.doraWants = []; // その局の配牌ドラの指定（deal で決める。startDora が使う）
     }
     /**
      * spec の写しの番号を作る（袋に残っていない牌を配牌の指定・ツモの予約で出すとき）。
@@ -183,6 +185,34 @@
       const id = this.preDora;
       this.preDora = null;
       return id;
+    }
+    /**
+     * 局の始めの2枚目からのドラ表示牌（ルールで始めの表示牌が2枚以上のとき。game.js の _flipDora が呼ぶ。仕様書 3章）。配牌ドラの指定が無ければ takeRandom。
+     * 指定があれば、配ったあとの手で、始めの表示牌の全部で光る牌（表ドラの種類と赤5）の数と指定とのずれの合計がいちばん小さい表示牌を選ぶ
+     * （1枚目で合わせた枚数を崩さないため）。ずれが同じなら、指定の席の手にある光る牌をドラ2枚分にしないもの（もうドラの種類を指す表示牌を避ける）。
+     */
+    startDora(game) {
+      const r = game.r, pool = r.pool, wants = this.doraWants;
+      if (!wants.length) return this.takeRandom(pool);
+      const ds = r.doraInd.map(t => MJ.doraOf(kindOf(t)));
+      const score = new Map(); // ドラになる種類 → 点（小さいほど良い）
+      const scoreOf = d => {
+        let gap = 0, doubled = 0;
+        for (const { s, n } of wants) {
+          const hand = r.hands[s];
+          gap += Math.abs(hand.filter(t => isRed(t) || ds.includes(kindOf(t)) || kindOf(t) === d).length - n);
+          if (ds.includes(d)) doubled += hand.filter(t => kindOf(t) === d).length;
+        }
+        return gap * 100 + doubled;
+      };
+      let best = Infinity, list = [];
+      for (const t of this._free(pool)) {
+        const d = MJ.doraOf(kindOf(t));
+        if (!score.has(d)) score.set(d, scoreOf(d));
+        const v = score.get(d);
+        if (v < best) { best = v; list = [t]; } else if (v === best) list.push(t);
+      }
+      return this._takeId(pool, list[this._rand(list.length)]);
     }
     /**
      * 配牌ドラの指定（wants: [{s, n, allow, blocked}]）に合わせられる1枚目のドラ表示牌を袋から決めて取る。
@@ -336,6 +366,7 @@
       // 配牌ドラの指定があれば、配る前に1枚目のドラ表示牌を決める（指定が無ければ今までどおり配ったあとに抽選。乱数の順を変えないため）
       this.preDora = null;
       const wants = on ? [0, 1, 2, 3].filter(s => cfgs[s].dora !== null).map(s => ({ s, n: cfgs[s].dora, allow: this._allow(s), blocked: this._blocked(s) })) : [];
+      this.doraWants = wants; // 局の始めの2枚目からのドラ表示牌（startDora）も使う
       if (wants.length) this.preDora = this._pickDora(game, wants);
       const dk = this.preDora === null ? null : MJ.doraOf(kindOf(this.preDora));
       // 3. 残りを配る。運の良い席から先に選ばせる

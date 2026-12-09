@@ -33,6 +33,7 @@
   const A = { REACH: 37, CHI_LOW: 38, CHI_MID: 39, CHI_HIGH: 40, PON: 41, KAN: 42, HORA: 43, RYUKYOKU: 44, NONE: 45 };
   /** 牌 id を切る行動の番号（赤5は 34〜36）。 */
   const discardIndex = id => (isRed(id) ? 34 + Math.floor(kindOf(id) / 9) : kindOf(id));
+  const MAX_DORA = 5, MAX_KANS = 4; // Mortal（libriichi）が扱えるドラ表示牌と槓の数（tooMany）
 
   class Log {
     constructor(seat) { this.seat = seat; this.ok = false; this.list = []; this.meldSeen = [0, 0, 0, 0]; this.kakanSeen = [new Set(), new Set(), new Set(), new Set()]; }
@@ -48,7 +49,7 @@
       else from = -1;
       const rest = events.slice(from + 1);
       rest.forEach((e, i) => { if (this.ok) this._one(e, view, rest.slice(i + 1)); });
-      if (this.ok && tooMany(view)) this.breakOff(); // 牌操作の5枚目が見えた（Mortal は「5枚目を見た」で止まる）
+      if (this.ok && tooMany(view)) this.breakOff(); // 牌操作の5枚目・6枚目のドラ表示牌・5回目の槓が見えた（Mortal はそこで止まる）
     }
 
     /** 局の始まり。after は同じ束の中で start より後のできごと（手が変わっていれば、いまの view から配牌を作れない）。 */
@@ -74,6 +75,9 @@
           kyoku: view.kyoku + 1, honba: view.honba, kyotaku, oya: toM(view, view.oya), scores: mScores, tehais,
         },
       ];
+      // 局の始めのドラ表示牌が2枚以上のルール（仕様書 3章）: 2枚目からは start_kyoku のすぐあとの dora で渡す。
+      // game.js はこの分の dora のできごとを start より前に出すので、_one では数えない（カンドラは start のあと）
+      for (const id of view.doraInd.slice(1, view.doraStart || 1)) this.list.push({ type: "dora", dora_marker: tileStr(id) });
       this.ok = true;
     }
 
@@ -128,8 +132,15 @@
     }
   }
 
-  /** 見えている牌に、同じ牌が5枚以上（牌操作の写し）あるか。Mortal は1種類4枚までしか扱えない。 */
+  /**
+   * Mortal が扱えない局か: 見えている牌に同じ牌が5枚以上（牌操作の写し。Mortal は1種類4枚まで）・ドラ表示牌が6枚以上・槓が5回以上
+   * （局の始めのドラ表示牌を増やしたルールと四槓散了なし。仕様書 3章。Mortal は表示牌5枚まで（6枚目で ArrayVec::push の capacity overflow で止まる）・槓4回まで）。
+   */
   function tooMany(view) {
+    if ((view.doraInd || []).length > MAX_DORA) return true;
+    let kans = 0;
+    for (const ms of view.melds || []) for (const m of ms) if (m.type === "ankan" || m.type === "minkan" || m.type === "kakan") kans++;
+    if (kans > MAX_KANS) return true;
     const c = new Array(34).fill(0);
     const add = id => { c[kindOf(id)]++; };
     (view.hand || []).forEach(add);

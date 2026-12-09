@@ -57,14 +57,15 @@
         const seats = [0, 1, 2, 3].map(s => cleanAssist(Array.isArray(o.assistSeats) ? o.assistSeats[s] : null));
         if (!Array.isArray(o.assistSeats) && o.assist === false) for (const [k] of ASSIST_GROUPS) seats[0][k] = false; // 前の版の「アシストを使う」が切
         return {
-          length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
+          length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), doraStart: Mahjong.cleanDoraStart(o.doraStart), suukan: o.suukan !== false,
+          rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
           cpu: Cpu.LEVELS.includes(o.cpu) || o.cpu === "mortal" ? o.cpu : "normal", openHands: o.openHands === true,
           sound: Sound.LEVELS.includes(o.sound) ? o.sound : "all", mortal: o.mortal === true, winFx: WIN_FX.includes(o.winFx) ? o.winFx : "gold",
           drill: Drill.LEVELS.includes(o.drill) ? o.drill : "easy",
         };
       }
     } catch (e) { /* 読めなければ既定 */ }
-    return { length: "south", start: Mahjong.START_SCORE, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy" };
+    return { length: "south", start: Mahjong.START_SCORE, doraStart: 1, suukan: true, rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy" };
   }
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* 保存できなくても続ける */ }
@@ -357,6 +358,9 @@
   // 盤面は状態が変わるたびに作り直すので、一度きりの動きは、できごとを受けた時刻（fxT）からの経過で決め、描き直しても続きから動かす（dropOf と同じ考え）。
   // 局の始まり: 手牌は親から順に、席ごとに 70ms・1枚ごとに 24ms ずらして 250ms から 0.3秒で起き上がる。ドラ表示牌は手牌が出そろってから（952ms）めくる
   const RISE = { at: 250, seat: 70, tile: 24, dur: 300 }, RISE_END = 250 + 3 * 70 + 14 * 24 + 300, DORA_FLIP = 952, FLIP_MS = 330;
+  const DORA_STEP = 140; // 局の始めのドラ表示牌が2枚以上のとき、2枚目から1枚ごとに遅らせてめくる長さ（Claude が置いた値）
+  /** 中央の四角のドラ表示牌の置き場の数（伏せた牌を含めて5つ。カンで5枚を超えたらその数。style.css の .dora.n6・.n7 が牌を小さくする）。 */
+  const doraSlots = n => Math.max(5, n);
   const DRAW_MS = 150, STICK_MS = 800, OYA_MS = 1750; // ツモ牌が入る・立直棒が溝へ（光るまで）・親の札が光る長さ
   const STICK_AFTER_BAND = 550; // 立直の帯が出てから棒が滑り始めるまで（見本の場面1の C）
   const fxT = new Map();
@@ -627,17 +631,18 @@
     drawMark();
   }
   function centerHtml() {
-    const doraTiles = [];
-    for (let i = 0; i < 5; i++) {
+    const doraTiles = [], n = doraSlots(v.doraInd.length), first = v.doraStart || 1;
+    for (let i = 0; i < n; i++) {
       if (i >= v.doraInd.length) { doraTiles.push(back()); continue; }
       // めくる（仕様書 6.12章: 局の始まりは手牌が出そろってから・カンドラはめくったとき）。始まる前は伏せた面を被せておく（style.css の .flip）
-      const id = v.doraInd[i], age = i === 0 ? fxAge(`start:${pkt.round}`) - DORA_FLIP : fxAge(`dora:${pkt.round}:${id}`);
+      // 局の始めの表示牌が2枚以上なら、左から DORA_STEP ずつ遅らせて順にめくる（仕様書 3章「ドラ表示牌の枚数」）
+      const id = v.doraInd[i], age = i < first ? fxAge(`start:${pkt.round}`) - DORA_FLIP - i * DORA_STEP : fxAge(`dora:${pkt.round}:${id}`);
       doraTiles.push(age < FLIP_MS ? tile(id, "flip", `style="${faStyle(age)}"`) : tile(id));
     }
     return `<div class="center"><div class="core">
       <div class="round">${roundName(v)}</div>
       <div class="sub">${v.honba}本場　供託 ${v.kyotaku}</div>
-      <div class="dora">${doraTiles.join("")}</div>
+      <div class="dora n${n}">${doraTiles.join("")}</div>
       <div class="sub">残り ${v.liveLeft}</div>
     </div></div>`;
   }
@@ -1684,11 +1689,12 @@
    */
   function drTableHtml(sv, dc) {
     const me = sv.seat;
-    const doraTiles = Array.from({ length: 5 }, (_, i) => (i < sv.doraInd.length ? tile(sv.doraInd[i]) : back())).join("");
+    const nd = doraSlots(sv.doraInd.length);
+    const doraTiles = Array.from({ length: nd }, (_, i) => (i < sv.doraInd.length ? tile(sv.doraInd[i]) : back())).join("");
     const center = `<div class="center"><div class="core">
       <div class="round">${roundName(sv)}</div>
       <div class="sub">${sv.honba}本場　供託 ${sv.kyotaku}</div>
-      <div class="dora">${doraTiles}</div>
+      <div class="dora n${nd}">${doraTiles}</div>
       <div class="sub">残り ${sv.liveLeft}</div>
     </div></div>`;
     const seat = (s, pos) => {
@@ -2071,7 +2077,7 @@
     stopTable();
     $("#openModal").classList.add("hidden"); // 前の対局の終局で開いたままの「手牌を開ける」の窓を、「もう一度」の対局へ持ち越さない
     mode = room ? "host" : "solo";
-    const game = { length: settings.length, start: settings.start, rig: settings.rig };
+    const game = { length: settings.length, start: settings.start, doraStart: settings.doraStart, suukan: settings.suukan, rig: settings.rig };
     if (PARAMS.has("seed")) game.seed = +PARAMS.get("seed");
     const humans = [0];
     lastRated = null; // 前の対局の増減を、この対局の終局の板に出さない
@@ -2382,6 +2388,8 @@
     $("#guestBox").classList.toggle("hidden", !asGuest);
     for (const b of document.querySelectorAll("#lengthSeg button")) b.classList.toggle("on", b.dataset.v === settings.length);
     if (document.activeElement !== $("#startInput")) $("#startInput").value = settings.start; // 打っている途中は書き換えない
+    for (const b of document.querySelectorAll("#doraSeg button")) b.classList.toggle("on", +b.dataset.v === settings.doraStart);
+    for (const b of document.querySelectorAll("#suukanSeg button")) b.classList.toggle("on", (b.dataset.v === "on") === settings.suukan);
     for (const b of document.querySelectorAll("#cpuSeg button")) b.classList.toggle("on", b.dataset.v === cpuLevel());
     $('#cpuSeg [data-v="mortal"]').classList.toggle("hidden", !mortalOk);
     for (const b of document.querySelectorAll("#openSeg button")) b.classList.toggle("on", (b.dataset.v === "open") === settings.openHands);
@@ -2482,6 +2490,19 @@
     const b = e.target.closest("button");
     if (!b) return;
     settings.cpu = b.dataset.v;
+    saveSettings(); drawHome();
+  });
+  // 局の始めのドラ表示牌の枚数と四槓散了の入・切（仕様書 3章）。対局の長さ・持ち点と同じく、部屋主（1人用は自分）が対局の前に決める
+  $("#doraSeg").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    settings.doraStart = Mahjong.cleanDoraStart(b.dataset.v);
+    saveSettings(); drawHome();
+  });
+  $("#suukanSeg").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    settings.suukan = b.dataset.v === "on";
     saveSettings(); drawHome();
   });
   // 手牌を開ける（仕様書 6.7章）。はじめの画面と、対局中の右上のボタン（部屋主・1人用だけ）。対局中に変えたらすぐ効く

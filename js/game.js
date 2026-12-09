@@ -76,6 +76,9 @@
   const LENGTHS = ["east", "south", "full"];
   const LENGTH_NAME = { east: "東風戦", south: "半荘戦", full: "全荘戦" };
   const cleanLength = x => (LENGTHS.includes(x) ? x : "south");
+  // 局の始めにめくるドラ表示牌の枚数（仕様書 3章。本人決定 2026-12-09）。3枚まで: 山のツモ（70）を変えずに、カンが4回あっても袋の牌が足りる上限
+  const DORA_STARTS = [1, 2, 3];
+  const cleanDoraStart = x => { const n = Number(x); return DORA_STARTS.includes(n) ? n : 1; };
   /** 持ち点を 1,000点刻み・1,000〜100,000点にそろえる（読めなければ 25,000点）。 */
   function cleanStart(x) {
     const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
@@ -84,10 +87,15 @@
   }
 
   class Game {
-    /** opts: {length: "east"|"south"|"full", start: 持ち点, seed, names: [4], rig: 牌操作の設定（rig.js）, chicha: 起家の席} */
+    /**
+     * opts: {length: "east"|"south"|"full", start: 持ち点, doraStart: 局の始めのドラ表示牌の枚数（1〜3）, suukan: 四槓散了あり（false でなし）,
+     *        seed, names: [4], rig: 牌操作の設定（rig.js）, chicha: 起家の席}
+     */
     constructor(opts = {}) {
       this.length = cleanLength(opts.length);
       this.start = cleanStart(opts.start === undefined ? START_SCORE : opts.start);
+      this.doraStart = cleanDoraStart(opts.doraStart);
+      this.suukan = opts.suukan !== false;
       this.goal = this.start + GOAL_OVER;
       this.seed = opts.seed !== undefined ? opts.seed >>> 0 : (Math.random() * 4294967296) >>> 0;
       this.rng = mulberry32(this.seed);
@@ -130,7 +138,7 @@
       };
       this.rig.deal(this);
       for (const h of this.r.hands) h.sort(byTile);
-      this._flipDora();
+      for (let i = 0; i < this.doraStart; i++) this._flipDora(true);
       this.result = null;
       this.next = null;
       this._emit({ t: "start", bakaze: this.bakaze, kyoku: this.kyoku, honba: this.honba });
@@ -138,10 +146,13 @@
     }
 
     _takeRandom() { return this.rig.takeRandom(this.r.pool); }
-    _flipDora() {
+    /** ドラ表示牌と裏ドラ表示牌を1枚ずつめくる。atStart: 局の始めの表示牌（doraStart 枚）。 */
+    _flipDora(atStart) {
       const r = this.r;
-      // 局の1枚目は、牌操作の配牌ドラの指定があれば配る前に決めてある（rig.js の firstDora）
-      r.doraInd.push(r.doraInd.length ? this._takeRandom() : this.rig.firstDora(r.pool));
+      // カンドラは、袋に山の残り（liveLeft）のほかの牌が2枚ある間だけめくる。四槓散了なしで5回目からのカンが続くと足りなくなる（仕様書 3章）
+      if (!atStart && r.pool.length - r.liveLeft < 2) return;
+      // 局の1枚目は、牌操作の配牌ドラの指定があれば配る前に決めてある（rig.js の firstDora）。2枚目からの始めの表示牌も配牌ドラの枚数を崩さないものを選ぶ（startDora）
+      r.doraInd.push(!r.doraInd.length ? this.rig.firstDora(r.pool) : atStart ? this.rig.startDora(this) : this._takeRandom());
       r.uraInd.push(this._takeRandom());
       this._emit({ t: "dora", id: r.doraInd[r.doraInd.length - 1] });
     }
@@ -175,7 +186,7 @@
       const inRiichi = r.riichi[seat] > 0;
       if (!r.afterCall) {
         if (MJ.shanten(c, nm) === -1 && this._score(seat, r.drawn, { tsumo: true })) o.tsumo = true;
-        if (r.liveLeft > 0 && r.kanCount < 4) {
+        if (r.liveLeft > 0 && this._kanRoom()) {
           for (let k = 0; k < 34; k++) {
             if (c[k] >= 4 && (!inRiichi || this._riichiAnkanOk(seat, k))) o.ankan.push(k);
           }
@@ -205,6 +216,14 @@
         o.riichi = hand.filter(id => ok.has(kindOf(id)));
       }
       return o;
+    }
+    /** まだ槓できるか。四槓散了ありなら4回まで（5回目は無い）。なしなら回数の上限なし（本人決定 2026-12-09。山の残りは呼ぶ側で見る）。 */
+    _kanRoom() { return !this.suukan || this.r.kanCount < 4; }
+    /** 槓が成立した数を数え、四槓散了ありなら2人以上で4回目の槓を覚える（打牌が通ったら途中流局）。 */
+    _countKan(seat) {
+      const r = this.r;
+      r.kanCount++; r.kanSeats.add(seat);
+      if (this.suukan && r.kanCount === 4 && r.kanSeats.size >= 2) r.suukan = true;
     }
     /** 立直後の暗槓: ツモった牌で、待ちが変わらないときだけ（面子の読み方は変わってもよい。雀魂の段位戦。仕様書 3章）。 */
     _riichiAnkanOk(seat, k) {
@@ -358,7 +377,7 @@
         if (r.liveLeft > 0 && !r.riichi[s]) {
           const same = r.hands[s].filter(t => kindOf(t) === k);
           if (same.length >= 2 && r.hands[s].length - 2 > same.length - 2) opt.pon = pickVariants(same, 2);
-          if (same.length >= 3 && r.kanCount < 4) opt.kan = true; // 4枚以上は牌操作の写しがあるとき
+          if (same.length >= 3 && this._kanRoom()) opt.kan = true; // 4枚以上は牌操作の写しがあるとき
           if (d === 1 && k < 27) opt.chi = this._chiVariants(s, k);
         }
         if (opt.ron || opt.pon.length || opt.chi.length || opt.kan) pend[s] = opt;
@@ -458,8 +477,7 @@
       this._emit({ t: "call", seat, type, from });
       if (type !== "chi") this._checkPao(seat, from, kindOf(id));
       if (type === "minkan") {
-        r.kanCount++; r.kanSeats.add(seat); r.pendingKanDora++;
-        if (r.kanCount === 4 && r.kanSeats.size >= 2) r.suukan = true;
+        this._countKan(seat); r.pendingKanDora++;
         return this._draw(seat, true);
       }
       r.afterCall = true;
@@ -525,9 +543,8 @@
       const r = this.r, { seat, id, ankan } = r.last;
       this._markMissed(seat, kindOf(id), ankan);
       r.ippatsu = [false, false, false, false];
-      r.kanCount++; r.kanSeats.add(seat);
+      this._countKan(seat);
       if (ankan) this._flipDora(); else r.pendingKanDora++;
-      if (r.kanCount === 4 && r.kanSeats.size >= 2) r.suukan = true;
       this._draw(seat, true);
     }
 
@@ -694,7 +711,7 @@
       const v = {
         seat, names: this.names, scores: this.scores.slice(), chicha: this.chicha, oya: this.oya,
         bakaze: this.bakaze, kyoku: this.kyoku, honba: this.honba, kyotaku: this.kyotaku,
-        phase: this.phase, length: this.length, start: this.start,
+        phase: this.phase, length: this.length, start: this.start, doraStart: this.doraStart, suukan: this.suukan,
         options: this.pending[seat] && !(seat in this.responses) ? this.pending[seat] : null,
         result: this.result, final: this.final,
       };
@@ -721,5 +738,5 @@
     }
   }
 
-  return { Game, kindOf, isRed, byTile, countsOf, waitsOf, mulberry32, kuikaeKinds, START_SCORE, GOAL_SCORE, LENGTHS, LENGTH_NAME, cleanLength, cleanStart };
+  return { Game, kindOf, isRed, byTile, countsOf, waitsOf, mulberry32, kuikaeKinds, START_SCORE, GOAL_SCORE, LENGTHS, LENGTH_NAME, cleanLength, cleanStart, DORA_STARTS, cleanDoraStart };
 });

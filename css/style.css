@@ -406,6 +406,10 @@ button { font-family: inherit; color: inherit; }
 .center .sub { font-size: calc(var(--u) * 1.45); line-height: 1.1; color: #cfd8d3; letter-spacing: .06em; white-space: nowrap; }
 .center .dora { display: flex; gap: calc(var(--u) * 0.3); margin: calc(var(--u) * 0.2) 0; }
 .center .dora .tile { --w: 2.45; }
+/* 局の始めのドラ表示牌を増やした対局で、カンが重なって6・7枚になったとき（仕様書 3章。袋の牌が足りるのは7枚まで）。5枚の並び（13.45u）の幅に収める */
+.center .dora.n6 .tile { --w: 2; }
+.center .dora.n7 { gap: calc(var(--u) * 0.25); }
+.center .dora.n7 .tile { --w: 1.7; }
 .center .dora .tile .face { box-shadow: 0 calc(var(--u) * 0.15) 0 #b8ad8c, 0 calc(var(--u) * 0.3) calc(var(--u) * 0.3) rgba(0, 0, 0, .5); }
 
 /* 行動のボタン */
@@ -519,7 +523,7 @@ button { font-family: inherit; color: inherit; }
 .res-hand { display: flex; align-items: flex-end; flex-wrap: wrap; gap: calc(var(--u) * 1.4); margin-bottom: 12px; }
 .res-hand .grp { display: flex; align-items: flex-end; }
 .res-hand .tile { --w: 4.3; }
-.res-dora { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 13px; color: #a9b8b2; }
+.res-dora { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 13px; color: #a9b8b2; } /* wrap: 表示牌を増やした対局で、表と裏が7枚ずつでも板からはみ出さない */
 .res-dora .grp { display: flex; gap: 2px; }
 .res-dora .tile { --w: 3; }
 .res-dora .tile .face, .res-hand .tile .face { box-shadow: 0 2px 0 #cfc4a3, 0 4px 6px rgba(0, 0, 0, .45); }
