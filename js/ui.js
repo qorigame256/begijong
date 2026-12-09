@@ -149,6 +149,7 @@
   function mountRig(root, onChange) {
     let active = null; // 牌を足す先 {seat, field}
     let rates = false; // 和了率の目安の小窓を開いているか
+    let count = 1; // 牌を1回押したときに入れる枚数（本人の注文 2026-12-09。仕様書 4章。保存しない）
     // いま足せる牌か（足す先の枚数の上限。同じ牌は何枚でも足せる。出ない牌だけは赤を除き、同じ種類は1回）
     const addable = sp => {
       if (!active) return false;
@@ -237,7 +238,8 @@
         </div>
         <div class="rig-seats">${cpus.length ? allHtml(cpus) : ""}${cfg.seats.map(seatHtml).join("")}</div>
         ${active ? `<div class="palette">
-          <div class="bulk">${BULK.map((b, i) => `<button type="button" class="pill" data-bulk="${i}">${b[0]}</button>`).join("")}</div>
+          <div class="bulk"><div class="seg count">${[1, 2, 3, 4].map(n =>
+            `<button type="button" data-count="${n}" class="${count === n ? "on" : ""}">${n}枚</button>`).join("")}</div>${BULK.map((b, i) => `<button type="button" class="pill" data-bulk="${i}">${b[0]}</button>`).join("")}</div>
           ${PALETTE.map(g => `<div class="grp">${g.map(sp => specTile(sp, addable(sp) ? "" : "used", `data-spec="${sp}"`)).join("")}</div>`).join("")}</div>` : ""}
       </div>`;
       for (const el of root.querySelectorAll("[data-mixed]")) el.indeterminate = true; // 「CPU まとめて」の放銃しにくくが一部の席だけ入
@@ -263,9 +265,14 @@
         if (added) changed();
         return;
       }
+      const cnt = e.target.closest(".palette [data-count]");
+      if (cnt) { count = +cnt.dataset.count; return draw(); }
       const pal = e.target.closest(".palette [data-spec]");
       if (pal && active) {
-        if (addable(pal.dataset.spec)) { cfg.seats[active.seat][active.field].push(pal.dataset.spec); changed(); }
+        // 選んだ枚数だけ同じ牌を入れる（枚数の上限で止まる。出ない牌は同じ種類1回なので1枚で止まる）
+        let added = 0;
+        for (let i = 0; i < count && addable(pal.dataset.spec); i++) { cfg.seats[active.seat][active.field].push(pal.dataset.spec); added++; }
+        if (added) changed();
         return;
       }
       const seatEl = e.target.closest(".rig-seat");
@@ -359,8 +366,9 @@
   // 局の始まり: 手牌は親から順に、席ごとに 70ms・1枚ごとに 24ms ずらして 250ms から 0.3秒で起き上がる。ドラ表示牌は手牌が出そろってから（952ms）めくる
   const RISE = { at: 250, seat: 70, tile: 24, dur: 300 }, RISE_END = 250 + 3 * 70 + 14 * 24 + 300, DORA_FLIP = 952, FLIP_MS = 330;
   const DORA_STEP = 140; // 局の始めのドラ表示牌が2枚以上のとき、2枚目から1枚ごとに遅らせてめくる長さ（Claude が置いた値）
-  /** 中央の四角のドラ表示牌の置き場の数（伏せた牌を含めて5つ。カンで5枚を超えたらその数。style.css の .dora.n6・.n7 が牌を小さくする）。 */
+  /** 中央の四角のドラ表示牌の置き場の数（伏せた牌を含めて5つ。カンで5枚を超えたらその数。style.css の .dora.n6・.n7 が牌を小さくし、8枚からは .many で2段にする）。 */
   const doraSlots = n => Math.max(5, n);
+  const doraClass = n => `dora n${n}${n >= 8 ? " many" : ""}`;
   const DRAW_MS = 150, STICK_MS = 800, OYA_MS = 1750; // ツモ牌が入る・立直棒が溝へ（光るまで）・親の札が光る長さ
   const STICK_AFTER_BAND = 550; // 立直の帯が出てから棒が滑り始めるまで（見本の場面1の C）
   const fxT = new Map();
@@ -642,7 +650,7 @@
     return `<div class="center"><div class="core">
       <div class="round">${roundName(v)}</div>
       <div class="sub">${v.honba}本場　供託 ${v.kyotaku}</div>
-      <div class="dora n${n}">${doraTiles.join("")}</div>
+      <div class="${doraClass(n)}">${doraTiles.join("")}</div>
       <div class="sub">残り ${v.liveLeft}</div>
     </div></div>`;
   }
@@ -1694,7 +1702,7 @@
     const center = `<div class="center"><div class="core">
       <div class="round">${roundName(sv)}</div>
       <div class="sub">${sv.honba}本場　供託 ${sv.kyotaku}</div>
-      <div class="dora n${nd}">${doraTiles}</div>
+      <div class="${doraClass(nd)}">${doraTiles}</div>
       <div class="sub">残り ${sv.liveLeft}</div>
     </div></div>`;
     const seat = (s, pos) => {
@@ -2481,7 +2489,7 @@
     settings.length = b.dataset.v;
     saveSettings(); drawHome();
   });
-  // 持ち点（仕様書 3章）。決めたとき（change）に 1,000点刻み・1,000〜100,000点へそろえて欄にも書き戻す
+  // 持ち点（仕様書 3章）。決めたとき（change）に 1,000点刻み・1,000〜1,000,000点へそろえて欄にも書き戻す
   $("#startInput").addEventListener("change", e => {
     settings.start = Mahjong.cleanStart(e.target.value === "" ? settings.start : e.target.value);
     e.target.value = settings.start;

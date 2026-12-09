@@ -406,10 +406,11 @@ button { font-family: inherit; color: inherit; }
 .center .sub { font-size: calc(var(--u) * 1.45); line-height: 1.1; color: #cfd8d3; letter-spacing: .06em; white-space: nowrap; }
 .center .dora { display: flex; gap: calc(var(--u) * 0.3); margin: calc(var(--u) * 0.2) 0; }
 .center .dora .tile { --w: 2.45; }
-/* 局の始めのドラ表示牌を増やした対局で、カンが重なって6・7枚になったとき（仕様書 3章。袋の牌が足りるのは7枚まで）。5枚の並び（13.45u）の幅に収める */
+/* カンが重なってドラ表示牌が6枚以上になったとき（仕様書 3章）。5枚の並び（13.45u）の幅に収める。8枚からは7枚ずつの2段（ui.js の doraSlots が many を付ける） */
 .center .dora.n6 .tile { --w: 2; }
-.center .dora.n7 { gap: calc(var(--u) * 0.25); }
-.center .dora.n7 .tile { --w: 1.7; }
+.center .dora.n7, .center .dora.many { gap: calc(var(--u) * 0.25); }
+.center .dora.n7 .tile, .center .dora.many .tile { --w: 1.7; }
+.center .dora.many { flex-wrap: wrap; justify-content: center; width: calc(var(--u) * 13.45); }
 .center .dora .tile .face { box-shadow: 0 calc(var(--u) * 0.15) 0 #b8ad8c, 0 calc(var(--u) * 0.3) calc(var(--u) * 0.3) rgba(0, 0, 0, .5); }
 
 /* 行動のボタン */
@@ -638,6 +639,8 @@ button { font-family: inherit; color: inherit; }
 .rig .palette .grp { display: flex; gap: 2px; }
 /* 牌を選ぶ板の「まとめて入れる」ボタン */
 .rig .palette .bulk { flex: 0 0 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 4px; }
+/* 牌を1回押したときに入れる枚数（1〜4枚） */
+.rig .palette .seg.count { margin-right: 10px; }
 /* 運は8段階。席の枠が狭いときは4つずつ2段にする */
 .rig-seat { container-type: inline-size; }
 .rig .seg.luck { display: grid; grid-template-columns: repeat(8, auto); }

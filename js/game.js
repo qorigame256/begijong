@@ -70,7 +70,7 @@
   const START_SCORE = 25000; // 持ち点の既定
   const GOAL_SCORE = 30000; // 持ち点が既定のときの延長の目標（目標 = 持ち点 + GOAL_OVER。仕様書 3章）
   const GOAL_OVER = GOAL_SCORE - START_SCORE;
-  const START_MIN = 1000, START_MAX = 100000, START_STEP = 1000;
+  const START_MIN = 1000, START_MAX = 1000000, START_STEP = 1000; // 上限は本人決定 2026-12-09
   const UMA = [15, 5, -5, -15];
   // 対局の長さ: east 東風戦・south 半荘戦・full 全荘戦（東南西北。延長なし）
   const LENGTHS = ["east", "south", "full"];
@@ -79,7 +79,7 @@
   // 局の始めにめくるドラ表示牌の枚数（仕様書 3章。本人決定 2026-12-09）。3枚まで: 山のツモ（70）を変えずに、カンが4回あっても袋の牌が足りる上限
   const DORA_STARTS = [1, 2, 3];
   const cleanDoraStart = x => { const n = Number(x); return DORA_STARTS.includes(n) ? n : 1; };
-  /** 持ち点を 1,000点刻み・1,000〜100,000点にそろえる（読めなければ 25,000点）。 */
+  /** 持ち点を 1,000点刻み・1,000〜1,000,000点にそろえる（読めなければ 25,000点）。 */
   function cleanStart(x) {
     const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
     if (typeof n !== "number" || !isFinite(n)) return START_SCORE;
@@ -133,6 +133,7 @@
         riichi: [0, 0, 0, 0], ippatsu: [false, false, false, false],
         furitenTemp: [false, false, false, false], furitenRiichi: [false, false, false, false],
         noCalls: true, kanCount: 0, kanSeats: new Set(), pendingKanDora: 0, suukan: false,
+        wallToDead: 0, // カンドラの表示牌に回した山のツモの枚数（_flipDora）
         turn: this.oya, drawn: null, rinshan: false, afterCall: false, kuikae: [],
         riichiPending: -1, riichiDouble: false, pao: [{}, {}, {}, {}], last: null,
         robbed: null, // 槍槓で奪われた牌（槓からも手からも外れて、和了った人のもの。ロンの牌が河に残るのと同じく、ここに残す）
@@ -150,8 +151,15 @@
     /** ドラ表示牌と裏ドラ表示牌を1枚ずつめくる。atStart: 局の始めの表示牌（doraStart 枚）。 */
     _flipDora(atStart) {
       const r = this.r;
-      // カンドラは、袋に山の残り（liveLeft）のほかの牌が2枚ある間だけめくる。四槓散了なしで5回目からのカンが続くと足りなくなる（仕様書 3章）
-      if (!atStart && r.pool.length - r.liveLeft < 2) return;
+      // カンドラは槓のたびに必ずめくる。袋に山の残り（liveLeft）のほかの牌が2枚無ければ、足りない分を山のツモから回す（残りツモが減る。仕様書 3章。本人決定 2026-12-09）。
+      // 山に回せる牌があるかは、槓できるか（_kanRoom）で先に見てある
+      if (!atStart) {
+        const short = 2 - (r.pool.length - r.liveLeft);
+        if (short > 0) {
+          if (r.liveLeft < short) return;
+          r.liveLeft -= short; r.wallToDead += short;
+        }
+      }
       // 局の1枚目は、牌操作の配牌ドラの指定があれば配る前に決めてある（rig.js の firstDora）。2枚目からの始めの表示牌も配牌ドラの枚数を崩さないものを選ぶ（startDora）
       r.doraInd.push(!r.doraInd.length ? this.rig.firstDora(r.pool) : atStart ? this.rig.startDora(this) : this._takeRandom());
       r.uraInd.push(this._takeRandom());
@@ -218,8 +226,17 @@
       }
       return o;
     }
-    /** まだ槓できるか。四槓散了ありなら4回まで（5回目は無い）。なしなら回数の上限なし（本人決定 2026-12-09。山の残りは呼ぶ側で見る）。 */
-    _kanRoom() { return !this.suukan || this.r.kanCount < 4; }
+    /**
+     * まだ槓できるか。四槓散了ありなら4回まで（5回目は無い）。なしなら回数の上限なし（本人決定 2026-12-09。山が空かは呼ぶ側でも見る）。
+     * 山の残りが、嶺上牌1枚と、まだめくっていないカンドラ（この槓の分を含む）の表示牌のうち袋で足りない分を出せるときだけ（_flipDora が山から回す。
+     * 袋が足りる間は、山が1枚あればよい＝今までと同じ）。
+     */
+    _kanRoom() {
+      const r = this.r;
+      if (this.suukan && r.kanCount >= 4) return false;
+      const short = Math.max(0, 2 * (r.pendingKanDora + 1) - (r.pool.length - r.liveLeft));
+      return r.liveLeft >= 1 + short;
+    }
     /** 槓が成立した数を数え、四槓散了ありなら2人以上で4回目の槓を覚える（打牌が通ったら途中流局）。 */
     _countKan(seat) {
       const r = this.r;
