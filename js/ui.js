@@ -23,6 +23,16 @@
     if (kind >= 27) return `tiles/${HONOR_FILES[kind - 27]}.svg`;
     return `tiles/${NUM_FILES[(kind / 9) | 0]}${kind % 9 + 1}${red ? "-Dora" : ""}.svg`;
   }
+  // 牌の絵を全部、ページを開いたときに読み込んでおく。初めて出る種類の牌は、描いた瞬間に絵が届いておらず、
+  // 地だけの真っ白な牌（白に見える）が一瞬出るため（本人の注文 2026-12-10）。読み込んだ Image は window に持たせ続ける
+  // （どの関数からも読まない変数に入れるだけだと、捨てられて読み込み直しになる）
+  const TILE_IMGS = window.SettaiTileImgs = [];
+  for (let k = 0; k < 34; k++) for (const red of k < 27 && k % 9 === 4 ? [false, true] : [false]) {
+    const img = new Image();
+    img.src = srcOf(k, red);
+    if (img.decode) img.decode().catch(() => {});
+    TILE_IMGS.push(img);
+  }
   /** inner: 牌の面の外に重ねる印（手牌の下の「現物」の札など）。万能牌（MJ.WILD_KIND。仕様書 4章）は絵のファイルを持たず、牌の地に印を CSS で描く（.wild-mark）。 */
   function tileBy(kind, red, cls, attr, inner) {
     const wild = kind === MJ.WILD_KIND;
@@ -782,7 +792,7 @@
       const cls = id => {
         const d = a.cut && can && can.has(id) && asst && asst.discards ? asst.discards.get(id) : null; // 切れる牌にだけ、進む印を付ける
         return [
-          can ? (can.has(id) ? "can" : "dim") : "",
+          can ? (can.has(id) ? "can" : MJ.isWild(id) ? "" : "dim") : "", // 万能牌はいつも切れないので暗くしない（本人の注文 2026-12-10）
           selected === id ? "sel" : "",
           isDora(id, dora) ? "dora" : "",
           d && d.mark ? "keep" : "", d && d.best ? "best" : "",
