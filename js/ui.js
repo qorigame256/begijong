@@ -81,11 +81,11 @@
           ...pointRules(o), rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
           cpu: Cpu.LEVELS.includes(o.cpu) || o.cpu === "mortal" ? o.cpu : "normal", openHands: o.openHands === true,
           sound: Sound.LEVELS.includes(o.sound) ? o.sound : "all", mortal: o.mortal === true, winFx: WIN_FX.includes(o.winFx) ? o.winFx : "gold",
-          drill: Drill.LEVELS.includes(o.drill) ? o.drill : "easy",
+          drill: Drill.LEVELS.includes(o.drill) ? o.drill : "easy", rvHands: o.rvHands === true,
         };
       }
     } catch (e) { /* 読めなければ既定 */ }
-    return { length: "south", start: Mahjong.START_SCORE, doraStart: 1, suukan: true, suucha: true, ...pointRules({}), rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy" };
+    return { length: "south", start: Mahjong.START_SCORE, doraStart: 1, suukan: true, suucha: true, ...pointRules({}), rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy", rvHands: false };
   }
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* 保存できなくても続ける */ }
@@ -1720,42 +1720,44 @@
     return `<div class="rv-info">${roundName(sv)}${sv.honba ? ` ${sv.honba}本場` : ""}<span>この局の${sv.rivers[sv.seat].length + 1}打目</span><span>残り ${sv.liveLeft}</span>
         <span class="rv-dora">ドラ表示 ${sv.doraInd.map(t => tile(t)).join("")}</span>${tail || ""}</div>`;
   }
-  /** 振り返り・何切る問題の盤面（相手3人と自分の行。上家・対面・下家・自分の順）。 */
+  /**
+   * 振り返りの盤面（本人の注文 2026-12-10「対局の卓の画面で振り返り」。仕様書 6.11章）。何切る問題と同じ卓の部品（drTableHtml）に、相手3人の手と名前を足し、
+   * 卓の上から自分の河・副露の下（88u）までを見せる（自分の手牌は盤面の下に別に並べる。sceneHtml）。
+   * 相手の手（6.11章「相手の手」）は settings.rvHands が入のときだけ表で出し、切なら裏の牌で出す（本人決定 2026-12-10。始めは切）。
+   * 局の結果が出る前に終わった局・古い記録の場面は相手の手が無いので、いつも裏の牌。
+   */
   function rvBoardHtml(sc, dc) {
-    const sv = sc.view, me = sv.seat;
-    const asked = sc.kind === "call" ? sv.options.tile : null; // 鳴きの場面: 鳴くかを聞かれた牌（河で光らせる）
-    // 相手の手（仕様書 6.11章「相手の手」）。局の結果が出てから届くので、届く前・古い記録の場面には無い
+    const sv = sc.view;
     const oth = new Map((Review.others(sc) || []).map(o => [o.seat, o]));
-    const othHtml = s => {
-      const o = oth.get(s);
-      if (!o) return "";
-      const st = o.shanten < 0 ? '<span class="st">和了の形</span>'
+    const hands = {};
+    for (let s = 0; s < 4; s++) {
+      if (s === sv.seat) continue;
+      const o = settings.rvHands ? oth.get(s) : null;
+      let st = "";
+      if (o) st = o.shanten < 0 ? '<span class="st">和了の形</span>'
         : o.shanten === 0 ? `<span class="st tp">テンパイ</span>${o.waits.length ? `<span class="wt">待ち</span>${o.waits.map(k => kindTile(k)).join("")}` : ""}`
         : `<span class="st">${o.shanten}シャンテン</span>`;
-      return `<div class="rv-ohand"><span class="tiles">${o.hand.map(id => tile(id, dc(id))).join("")}${o.drawn !== null ? tile(o.drawn, "drawn" + dc(o.drawn)) : ""}</span><span class="rv-ost">${st}</span></div>`;
-    };
-    const seatLine = (s, lab) => {
-      let side = false;
-      const river = sv.rivers[s].map(e => {
-        if (e.riichi) side = true; // 宣言牌が鳴かれたら、次の牌を横にする（盤面と同じ）
-        if (e.called) return "";
-        const h = tile(e.id, (side ? "side" : "") + (e.tsumogiri ? " tg" : "") + dc(e.id) + (e.id === asked ? " asked" : ""));
-        side = false;
-        return h;
-      }).join("");
-      return `<div class="rv-seat ${s === me ? "me" : ""} ${s !== me && oth.has(s) ? "has-oh" : ""}"><div class="rv-who"><span class="lab">${lab}</span>
-        <span class="wd">${WIND[(s - sv.oya + 4) % 4]}</span><span class="nm">${esc(sv.names[s])}</span><span class="sc">${sv.scores[s]}</span>
-        ${sv.riichi[s] ? '<span class="rc">リーチ</span>' : ""}</div>
-        ${s === me ? "" : othHtml(s)}<div class="rv-river">${river}</div>${sv.melds[s].length ? `<div class="rv-melds">${sv.melds[s].map(m => meldHtml(m, s, "", dc)).join("")}</div>` : ""}</div>`;
-    };
-    return [3, 2, 1].map(pos => seatLine((me + pos) % 4, SEAT_LABEL[pos])).join("") + seatLine(me, SEAT_LABEL[0]);
+      hands[s] = {
+        tiles: o ? o.hand.map(id => tile(id, dc(id))).join("") + (o.drawn !== null ? tile(o.drawn, "drawn" + dc(o.drawn)) : "")
+          : Array.from({ length: sv.handCounts[s] }, () => back()).join(""),
+        st: o ? `<div class="rv-ost">${st}</div>` : "",
+      };
+    }
+    return drTableHtml(sv, dc, { asked: sc.kind === "call" ? sv.options.tile : null, hands });
+  }
+  /** 相手の手を見る・隠すのボタン（相手の手が記録にある場面だけ）。 */
+  function rvHandsBtn(sc) {
+    if (!Review.others(sc)) return "";
+    return `<button type="button" class="pill rv-ohbtn ${settings.rvHands ? "on" : ""}" data-rv-hands>${settings.rvHands ? "相手の手を隠す" : "相手の手を見る"}</button>`;
   }
   /**
    * 何切る問題の盤面（本人の注文 2026-12-08「対局中と同じように相手の捨て牌を河に並べる」。仕様書 6.13章）。
    * 対局中の卓（render の centerHtml・seatHtml）と同じ部品と置き方（.center・.seat.posN・.river・.plate・.melds）で、卓の中ほど（14u〜86u）だけを切り取って描く。
    * 手牌は盤面の下に別に並べる（押して答える。drawDrill）。相手の手（裏の牌）と名前は描かない。長さの単位は .dr-table の幅から決める（style.css）。
+   * opt（振り返りの盤面。rvBoardHtml）: asked 河で光らせる鳴かれた牌・hands 席ごとの相手の手 {tiles, st}。hands があると、窓を広げて（.rv-tbl）相手の手と名前も描く。
    */
-  function drTableHtml(sv, dc) {
+  function drTableHtml(sv, dc, opt) {
+    const o = opt || {}, hands = o.hands || null;
     const me = sv.seat;
     const nd = doraSlots(sv.doraInd.length);
     const doraTiles = Array.from({ length: nd }, (_, i) => (i < sv.doraInd.length ? tile(sv.doraInd[i]) : back())).join("");
@@ -1772,20 +1774,22 @@
         if (e.riichi) side = true; // 宣言牌が鳴かれたら、次の牌を横にする（riverHtml と同じ）
         if (e.called) return;
         const last = !!sv.last && sv.last.type === "discard" && sv.last.seat === s && i === rv.length - 1;
-        cells.push(tile(e.id, (side ? "side " : "") + (last ? "last " : "") + (e.tsumogiri ? "tg" : "") + dc(e.id)));
+        cells.push(tile(e.id, (side ? "side " : "") + (last ? "last " : "") + (e.tsumogiri ? "tg" : "") + dc(e.id) + (e.id === o.asked ? " asked" : "")));
         side = false;
       });
       const rows = [cells.slice(0, 6), cells.slice(6, 12), cells.slice(12)];
+      const h = hands && hands[s];
       return `<div class="seat pos${pos}">
         <div class="river">${rows.map(r => `<div class="row">${r.join("")}</div>`).join("")}</div>
         <div class="plate ${s === sv.oya ? "oya" : ""} ${s === me ? "turn" : ""}"><span class="wind">${WIND[(s - sv.oya + 4) % 4]}</span><span class="score">${sv.scores[s]}</span></div>
         <div class="stick-slot"></div>${sv.riichi[s] ? '<div class="stick"></div>' : ""}
+        ${h ? `<div class="hand">${h.tiles}</div>${h.st}<div class="pname"><span>${esc(sv.names[s])}</span></div>` : ""}
         <div class="melds">${sv.melds[s].map(m => meldHtml(m, s, "", dc)).join("")}</div>
       </div>`;
     };
     let seats = "";
     for (let pos = 0; pos < 4; pos++) seats += seat((me + pos) % 4, pos);
-    return `<div class="dr-table"><div class="dr-full"><div class="felt"></div>${center}${seats}</div></div>`;
+    return `<div class="dr-table ${hands ? "rv-tbl" : ""}"><div class="dr-full"><div class="felt"></div>${center}${seats}</div></div>`;
   }
   /** 場面の手牌（とツモ牌）。答えたあと（振り返り・答えた何切る問題）は、切った牌を目立たせ、牌に触れると表のその牌の行を選ぶ。 */
   function rvHandHtml(sc, dc) {
@@ -1804,7 +1808,7 @@
     if (sc.kind === "call") return callSceneHtml(sc, board, memo, dc);
     const rows = Review.rows(sc);
     startRvEv(sc, rows);
-    return `${rvInfoHtml(sv, checkTag(sc))}
+    return `${rvInfoHtml(sv, checkTag(sc) + rvHandsBtn(sc))}
       <div class="rv-board">${board}</div>
       <div class="rv-hand">${rvHandHtml(sc, dc)}${copyHtml(sv)}</div>
       ${memo}
@@ -1888,7 +1892,7 @@
     const from = (o.from - me + 4) % 4;
     const hand = sv.hand.map(id => tile(id, dc(id))).join("");
     return `<div class="rv-info">${roundName(sv)}${sv.honba ? ` ${sv.honba}本場` : ""}<span>鳴きの判断</span><span>残り ${sv.liveLeft}</span>
-        <span class="rv-dora">ドラ表示 ${sv.doraInd.map(t => tile(t)).join("")}</span></div>
+        <span class="rv-dora">ドラ表示 ${sv.doraInd.map(t => tile(t)).join("")}</span>${rvHandsBtn(sc)}</div>
       <div class="rv-board">${board}</div>
       <div class="rv-hand">${hand}<span class="rv-asked"><span class="lab">${SEAT_LABEL[from]}の</span>${tile(o.tile, "asked" + dc(o.tile))}</span>${copyHtml(sv)}</div>
       ${memo}
@@ -1957,6 +1961,7 @@
     const open = e.target.closest("[data-rv-open]");
     if (open) { rv.gid = open.dataset.rvOpen; rv.idx = 0; rv.sel = null; return drawReview(); }
     if (e.target.closest("[data-rv-list]")) { rv.gid = null; return drawReview(); }
+    if (e.target.closest("[data-rv-hands]")) { settings.rvHands = !settings.rvHands; saveSettings(); return drawReview(); }
     const step = e.target.closest("[data-rv-step]");
     if (step) { stopRvEv(); rv.idx += +step.dataset.rvStep; rv.sel = null; return drawReview(); }
     const row = e.target.closest("[data-rv-row]");

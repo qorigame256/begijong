@@ -840,31 +840,21 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 .rv-info > .rv-auto.mk { padding-right: 3px; }
 .rv-auto b { font-size: 11px; padding: 1px 8px; border-radius: 99px; background: linear-gradient(#f3dc98, #c99c40); color: #2a1a05; }
 .rv-auto.mk b { background: rgba(216, 181, 106, .25); color: var(--gold2); }
-.rv-dora .tile, .rv-river .tile, .rv-melds .tile { --w: 2.4; }
-.rv-board { display: grid; gap: 6px; margin-bottom: 12px; }
-.rv-seat { display: grid; grid-template-columns: 13em 1fr auto; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 9px; background: rgba(0, 0, 0, .22); }
-.rv-seat.me { border: 1px solid rgba(216, 181, 106, .45); }
-.rv-who { display: flex; align-items: baseline; gap: 7px; font-size: 13px; white-space: nowrap; overflow: hidden; }
-.rv-who .lab { color: #a9b8b2; font-size: 12px; }
-.rv-who .wd { font-family: var(--serif); color: var(--gold2); }
-.rv-who .nm { color: #f2ead8; overflow: hidden; text-overflow: ellipsis; }
-.rv-who .sc { font-variant-numeric: tabular-nums; color: #cfd8d3; }
-.rv-who .rc { font-size: 11px; padding: 1px 6px; border-radius: 99px; background: #b9381f; color: #fff4ee; }
-.rv-river, .rv-melds { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px 1px; min-height: calc(var(--u) * 3.3); }
-.rv-melds { gap: 2px 8px; }
-.rv-river .tile.tg .face { filter: brightness(.86); }
-/* 相手の手（仕様書 6.11章「相手の手」）: 席の行の河の上に、手牌とシャンテン数・待ち。has-oh の行だけ2段にする */
-.rv-seat.has-oh .rv-ohand { grid-column: 2 / -1; }
-.rv-seat.has-oh .rv-river { grid-column: 2; }
-.rv-seat.has-oh .rv-melds { grid-column: 3; }
-.rv-ohand { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 14px; }
-.rv-ohand .tiles { display: flex; align-items: flex-end; }
-.rv-ohand .tile { --w: 2.8; }
-.rv-ohand .tile.drawn { margin-left: calc(var(--u) * 0.8); }
-.rv-ost { display: inline-flex; align-items: flex-end; gap: 2px; font-size: 12px; color: #cfd8d3; white-space: nowrap; }
-.rv-ost .st { margin-right: 6px; }
+.rv-dora .tile { --w: 2.4; }
+.rv-info > .rv-ohbtn { margin-left: auto; padding: 3px 14px; font-size: 13px; }
+.rv-info > .rv-ohbtn.on { border-color: rgba(216, 181, 106, .8); color: #f3dc98; }
+.rv-board { margin-bottom: 12px; }
+/* 振り返りの盤面（本人の注文 2026-12-10。ui.js の rvBoardHtml）: 何切る問題の卓（.dr-table）の窓を広げ、卓の上の端から自分の河・副露の下（88u）までを見せる。
+   相手の手と名前は対局中の卓と同じ置き場所（.hand・.pname）。シャンテン数・待ち（.rv-ost）は手のすぐ内側（河の側）に置く */
+.dr-table.rv-tbl { width: clamp(300px, calc((var(--vh) * 100 - 300px) * 100 / 88), 620px); aspect-ratio: 100 / 88; }
+.rv-tbl .dr-full { --u: calc(100cqw / 100); left: 0; top: 0; }
+.rv-tbl .seat:not(.pos0) .melds { right: calc(var(--u) * 2.2); bottom: calc(var(--u) * 2.4); } /* 相手の副露は対局中と同じく手の横 */
+.rv-ost { position: absolute; left: calc(var(--u) * 30); bottom: calc(var(--u) * 7.2); display: flex; align-items: center; gap: calc(var(--u) * 0.4); white-space: nowrap;
+  font-size: max(9px, calc(var(--u) * 1.7)); color: #cfd8d3; text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+.pos2 .rv-ost { rotate: 180deg; }
+.rv-ost .st { margin-right: calc(var(--u) * 0.8); }
 .rv-ost .st.tp { color: #ffb48a; font-weight: 700; }
-.rv-ost .wt { margin-right: 3px; color: #a9b8b2; }
+.rv-ost .wt { color: #a9b8b2; }
 .rv-ost .tile { --w: 2.4; }
 .rv-hand { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; padding: 10px 0 16px; }
 .rv-hand .tile { --w: 4.3; }
@@ -941,7 +931,7 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 .dr-table .seat .melds { right: calc(var(--u) * 28); bottom: calc(var(--u) * 15); }
 .drill .rv-hand { scroll-margin-top: 16px; } /* 答えたあと手牌を板の上の端へ送るとき（ui.js の drillAnswer）、切った牌（少し上がる）が縁で切れないように */
 /* 鳴きの場面（仕様書 6.11章「鳴きの判断の振り返り」）: 聞かれた牌・答え方ごとの表 */
-.rv-river .tile.asked .face, .rv-asked .tile .face { outline: calc(var(--u) * 0.35) solid #ffd76a; outline-offset: 1px; }
+.dr-table .river .tile.asked .face, .rv-asked .tile .face { outline: calc(var(--u) * 0.35) solid #ffd76a; outline-offset: 1px; }
 .rv-asked { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; margin-left: calc(var(--u) * 2.4); }
 .rv-asked .lab { font-size: 12px; color: #a9b8b2; }
 .rv-call .rv-cn { min-width: 4em; color: #f2ead8; }
@@ -950,7 +940,6 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 .rv-call td.rv-yk .a-yaku { margin: 1px 3px 1px 0; }
 .rv-call .rv-pt { margin-right: 8px; color: #ffe08a; font-weight: 700; }
 .rv-call .rv-bad { color: #ff9f8f; }
-@media (max-width: 700px) { .rv-seat { grid-template-columns: 1fr; gap: 4px; } .rv-seat.has-oh > * { grid-column: auto; } }
 
 /* ---------- 和了牌の演出（本人決定 2026-12-04。4案の比較画像から「全部入れて選べる形」。既定は金の光。ui.js の fxHtml・WIN_FX） ----------
    牌に .win と案の名前（gold sakura flame thunder）を付け、中に <i class="wfx back 案">（牌の後ろ）と <i class="wfx front 案">（前）を置く。
