@@ -68,7 +68,7 @@
   }
   /** 警戒する相手（threats）に対する牌 k の危なさ（0 が全員の現物）。 */
   function danger(view, k, vis, threats) {
-    if (k === MJ.WILD_KIND) return 0; // 切った万能牌は誰もロンできない（仕様書 4章）
+    if (k === MJ.WILD_KIND) return 0; // 万能牌は誰の待ちにもならない（そもそも切れない。仕様書 4章）
     let total = 0;
     for (const o of threats) {
       const river = view.rivers[o].map(e => kindOf(e.id));

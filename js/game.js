@@ -25,8 +25,8 @@
     for (const t of ids) c[kindOf(t)]++;
     return c;
   }
-  /** 牌の並べ替え（写しは元の牌の隣に並ぶ。万能牌は右の端）。 */
-  const byTile = (a, b) => (a >= MJ.WILD) - (b >= MJ.WILD) || (a % 136) - (b % 136) || a - b;
+  /** 牌の並べ替え（写しは元の牌の隣に並ぶ。万能牌は左の端）。 */
+  const byTile = (a, b) => (b >= MJ.WILD) - (a >= MJ.WILD) || (a % 136) - (b % 136) || a - b;
   function mulberry32(seed) {
     let a = seed >>> 0;
     return function () {
@@ -230,11 +230,11 @@
         }
       }
       if (inRiichi) o.discards = [r.drawn];
-      else o.discards = hand.filter(id => !r.kuikae.includes(kindOf(id)));
+      else o.discards = hand.filter(id => !MJ.isWild(id) && !r.kuikae.includes(kindOf(id))); // 万能牌は切れない（本人決定 2026-12-10。仕様書 4章）
       const menzen = melds.every(m => m.type === "ankan");
       if (!inRiichi && !r.afterCall && menzen && this.scores[seat] >= this.kyotakuPts && r.liveLeft >= 4) { // 持ち点が供託の点に足りること（仕様書 3章）
         const ok = new Set();
-        for (let k = 0; k < c.length; k++) { // 万能牌（c[34]）を切る立直もある
+        for (let k = 0; k < 34; k++) { // 万能牌（c[34]）は切れないので、万能牌を切る立直は無い
           if (!c[k]) continue;
           c[k]--;
           if (MJ.shanten(c, nm) === 0) ok.add(k);
@@ -410,9 +410,10 @@
         const s = (seat + d) % 4;
         const opt = { kind: "call", tile: id, from: seat, ron: false, pon: [], chi: [], kan: false };
         if (this._canRon(s, id, {})) opt.ron = true;
-        if (r.liveLeft > 0 && !r.riichi[s] && k !== MJ.WILD_KIND) { // 切った万能牌は鳴けない（ロンも待ちに入らないので無い。仕様書 4章）
+        if (r.liveLeft > 0 && !r.riichi[s] && k !== MJ.WILD_KIND) { // 万能牌は切れない（仕様書 4章）が、河に来ても鳴かせない
           const same = r.hands[s].filter(t => kindOf(t) === k);
-          if (same.length >= 2 && r.hands[s].length - 2 > same.length - 2) opt.pon = pickVariants(same, 2);
+          // 鳴いたあとに切れる牌（同じ種類でも万能牌でもない牌）が残ること
+          if (same.length >= 2 && r.hands[s].some(t => kindOf(t) !== k && !MJ.isWild(t))) opt.pon = pickVariants(same, 2);
           if (same.length >= 3 && this._kanRoom()) opt.kan = true; // 4枚以上は牌操作の写しがあるとき
           if (d === 1 && k < 27) opt.chi = this._chiVariants(s, k);
         }
@@ -437,8 +438,8 @@
         for (const va of pickVariants(as, 1)) {
           for (const vb of pickVariants(bs, 1)) {
             const pair = [va[0], vb[0]];
-            // 鳴いたあとに切れる牌が残ること
-            if (hand.some(t => !pair.includes(t) && !forbidden.includes(kindOf(t)))) out.push(pair);
+            // 鳴いたあとに切れる牌（喰い替えでも万能牌でもない牌）が残ること
+            if (hand.some(t => !pair.includes(t) && !MJ.isWild(t) && !forbidden.includes(kindOf(t)))) out.push(pair);
           }
         }
       }
@@ -653,7 +654,7 @@
       const r = this.r, oya = this.oya;
       // 形式聴牌あり。ただし待ちが手に4枚ある牌だけの手はノーテン（waits の all を付けない。仕様書 3章）
       const tenpai = [0, 1, 2, 3].map(s => this.waits(s, false).length > 0);
-      // 万能牌を切った河は流し満貫にならない（1・9・字牌ではない。Claude の判断 2026-12-09）
+      // 万能牌は切れない（2026-12-10）ので河に来ないが、来ても流し満貫にしない（1・9・字牌ではない）
       const nagashi = [0, 1, 2, 3].filter(s => r.river[s].length > 0 &&
         r.river[s].every(e => !MJ.isWild(e.id) && MJ.isYaochu(kindOf(e.id)) && !e.called));
       const deltas = [0, 0, 0, 0], before = this.scores.slice();
