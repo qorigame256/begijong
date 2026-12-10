@@ -633,7 +633,7 @@ button { font-family: inherit; color: inherit; }
 .rig-seat.active { border-color: rgba(216, 181, 106, .6); }
 .rig-seat h3 { margin: 0 0 8px; font-family: var(--serif); font-size: 17px; letter-spacing: .15em; color: var(--gold2); }
 .rig .row { display: flex; align-items: center; gap: 9px; min-height: 36px; margin-top: 5px; }
-.rig .lab { flex: none; width: 38px; font-size: 13px; color: #a9b8b2; }
+.rig .lab { flex: none; width: 38px; font-size: 13px; color: #a9b8b2; white-space: nowrap; }
 .rig .seg button { padding: 6px 9px; font-size: 13px; }
 .rig select { font: inherit; font-size: 14px; padding: 5px 8px; border-radius: 8px; color: #f2ead8; background: #10231f; border: 1px solid rgba(216, 181, 106, .4); }
 .rig .tiles-row { cursor: pointer; border-radius: 9px; padding: 3px 5px; margin-left: -5px; margin-right: -5px; border: 1px dashed transparent; }
@@ -664,6 +664,13 @@ button { font-family: inherit; color: inherit; }
 .rig-all { grid-column: 1 / -1; border-color: rgba(216, 181, 106, .35); background: rgba(216, 181, 106, .06); }
 .rig-all .rows { display: flex; flex-wrap: wrap; align-items: center; gap: 0 26px; }
 .rig-all .row { flex-wrap: wrap; }
+/* 「あなた」の箱は青、CPU の席は金の枠でひとまとめ（本人が比較画像から選択 2026-12-10。仕様書 4章） */
+.rig-me { grid-column: 1 / -1; border-color: rgba(130, 185, 255, .6); background: rgba(70, 130, 220, .14); }
+.rig-me h3 { color: #b4d6ff; }
+.rig-cpus { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; padding: 8px 12px 12px;
+  border-radius: 16px; border: 1px solid rgba(216, 181, 106, .5); background: rgba(216, 181, 106, .05); }
+.rig-cpus .cap { grid-column: 1 / -1; margin: 0 4px -4px; font-size: 12px; letter-spacing: .1em; color: var(--gold2); }
+.rig-cpus .rig-seat .row { flex-wrap: wrap; }
 /* 和了率の目安の小窓 */
 .rig-head { position: relative; }
 .rig .rates-btn.on { border-color: #ffe08a; color: #fff3cf; }

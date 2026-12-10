@@ -208,7 +208,7 @@
           </div>`),
           row("hand", "配牌"), row("draws", "ツモ"), row("block", "出ない"),
         ].join("");
-        return `<section class="rig-seat ${active && active.seat === s ? "active" : ""}" data-seat="${s}">
+        return `<section class="rig-seat ${s === 0 ? "rig-me" : ""} ${active && active.seat === s ? "active" : ""}" data-seat="${s}">
           <h3>${SEAT_LABEL[s]}${who ? `<span class="who">${esc(who)}</span>` : ""}</h3>
           <div class="row"><span class="lab">運</span><div class="seg luck">${Rig.LUCKS.map(l =>
             `<button type="button" data-luck="${l}" class="${c.luck === l ? "on" : ""}">${LUCK_LABEL[l]}</button>`).join("")}</div></div>
@@ -256,6 +256,7 @@
           ${moreBtn(open, hidden)}
         </section>`;
       };
+      // 並びは 人の席（あなた・部屋にいる人）→ CPU の席を1つの枠にまとめたもの（先頭に「CPU まとめて」）。本人の注文 2026-12-10（仕様書 4章）
       const cpus = cpuSeats();
       root.innerHTML = `<div class="rig ${cfg.enabled ? "" : "off"}">
         <div class="rig-head">
@@ -270,7 +271,8 @@
             <div class="rates-note">1局あたり・CPU が打った場合の目安</div>
           </div>` : ""}
         </div>
-        <div class="rig-seats">${cpus.length ? allHtml(cpus) : ""}${cfg.seats.map(seatHtml).join("")}</div>
+        <div class="rig-seats">${[0, 1, 2, 3].filter(s => !cpus.includes(s)).map(s => seatHtml(cfg.seats[s], s)).join("")}${cpus.length ? `<div class="rig-cpus">
+          <div class="cap">CPU の席</div>${allHtml(cpus)}${cpus.map(s => seatHtml(cfg.seats[s], s)).join("")}</div>` : ""}</div>
         ${active ? `<div class="palette">
           <div class="bulk"><div class="seg count">${[1, 2, 3, 4].map(n =>
             `<button type="button" data-count="${n}" class="${count === n ? "on" : ""}">${n}枚</button>`).join("")}</div>${BULK.map((b, i) => `<button type="button" class="pill" data-bulk="${i}">${b[0]}</button>`).join("")}</div>
