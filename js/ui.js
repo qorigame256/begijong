@@ -366,6 +366,7 @@
   let session = 0; // 対局の画面を出し直すたびに増やす（古い待ちを止める）
   let lastAsk = -1, sentAsk = -1; // 最後に見た問い・答えを送った問い
   let shownRound = -1, confirmedRound = -1, resultRound = -1; // 結果を出した局・「次へ」を押した局・いま結果を出している局
+  let wasTenpai = null; // 直前の packet で自分が聴牌だったか（null＝この局でまだ見ていない）。聴牌の知らせ（仕様書 6章 A7）
   let seenRound = -1; // 最後に届いた packet の局（局が変わったら補助ボタンと「迷った」の一覧を戻す）
   let finalShown = false;
   let uiMode = "normal"; // normal | riichi（立直で切る牌を選ぶ）| choose（鳴き方・槓する牌を選ぶ）
@@ -597,7 +598,7 @@
     pkt = p; v = p.view; ME = v.seat;
     // 局が変わった。つなぎ直しで局の始まりのできごとが飛んでも、補助ボタンと「迷った」の一覧を戻す（仕様書 6章⑫・6.11章）
     if (p.round !== seenRound) {
-      seenRound = p.round;
+      seenRound = p.round; wasTenpai = null;
       resetAuto();
       autoCheck(); // 前の局の結果を受け取らずに次の局へ進んだ（つなぎ直し）ときも、前の局の打牌を見てから空にする
       mark.pending = false; mark.last = null; mark.round = []; mark.listOpen = false; mark.checked = false; // 前の局の打牌には、もう印を付けない
@@ -611,6 +612,12 @@
       mlog.feed(p.events, v);
     }
     refreshAssist();
+    // 聴牌の知らせ（仕様書 6章 A7）: 手が聴牌でなかったのが聴牌になった瞬間に1回。立直で聴牌になるときは立直の帯があるので出さない。「手の状態」が入の席だけ
+    if (v.hand && v.phase !== "roundEnd" && v.phase !== "gameEnd") {
+      const tp = v.waits.length > 0;
+      if (wasTenpai === false && tp && myAssist().hand && !v.riichi[ME] && v.riichiPending !== ME) { bubble(ME, "聴牌", "tenpai"); Sound.se("tenpai"); }
+      wasTenpai = tp;
+    }
     let ended = false;
     for (const e of p.events) {
       if (e.t === "start") {
@@ -792,7 +799,8 @@
       const cls = id => {
         const d = a.cut && can && can.has(id) && asst && asst.discards ? asst.discards.get(id) : null; // 切れる牌にだけ、進む印を付ける
         return [
-          can ? (can.has(id) ? "can" : MJ.isWild(id) ? "" : "dim") : "", // 万能牌はいつも切れないので暗くしない（本人の注文 2026-12-10）
+          // 万能牌はいつも切れないので暗くしない。ただし立直を選んでいる間と立直後は、ほかの牌と同じく暗くする（本人の注文 2026-12-10）
+          can ? (can.has(id) ? "can" : MJ.isWild(id) && uiMode !== "riichi" && !v.riichi[seat] ? "" : "dim") : "",
           selected === id ? "sel" : "",
           isDora(id, dora) ? "dora" : "",
           d && d.mark ? "keep" : "", d && d.best ? "best" : "",
@@ -980,6 +988,12 @@
     if (asst && a.hand) h += `<span class="a-badge ${asst.shanten <= 0 ? "tenpai" : ""}">${asst.shanten <= 0 ? "テンパイ" : asst.shanten + "シャンテン"}</span>`;
     if (v.furiten && v.waits.length) h += '<span class="a-pill bad">フリテン</span>';
     if (!asst) return h;
+    // 押し引きの目安（仕様書 6章 A7）。立直を受けているときだけ。「守りと鳴き」が入の席
+    const pp = a.guard ? asst.pushPull : null;
+    if (pp) {
+      const word = { push: "押し", watch: "様子見", fold: "降り" }[pp.verdict];
+      h += `<span class="a-pill pp ${pp.verdict}" title="立直を受けているときの目安です。自分のシャンテン数だけで決めています">${word}${pp.verdict === "fold" ? ` <i>現物${pp.safe}枚</i>` : ""}</span>`;
+    }
     const f = focusDiscard();
     if (f) {
       // 切る牌に触れている間: 切ったあとの待ち、または引けば進む牌。
@@ -1986,8 +2000,24 @@
   const DRILL_LABEL = { easy: "やさしい", normal: "ふつう", hard: "むずかしい", irregular: "変則手" };
   // sc: いまの問題の場面（振り返りの場面と同じ形。答える前は cut が null）、grade: Drill.grade の答え、ok: 正解したか
   // next: 先に作っておく次の問題 {level, promise}、token: 問題を替えるたびに増やす（古い答え・ヒントを捨てる）、failed: 作れなかった
-  const dr = { sc: null, grade: null, ok: false, sel: null, solved: 0, right: 0, next: null, token: 0, seq: 0, failed: false };
+  // redo: 解き直し中か、redoSeen: 解き直しで出した問題の鍵、cur: いまの問題（間違えた問題の記録 drMiss の元）
+  const dr = { sc: null, grade: null, ok: false, sel: null, solved: 0, right: 0, next: null, token: 0, seq: 0, failed: false, redo: false, redoSeen: new Set(), cur: null };
   let drWorker = null;
+  // 間違えた問題の記録（仕様書 6.13章「解き直し」）。各自の端末の localStorage に、新しい順でなく古い順に最大 DRILL_MISS_MAX 件。正解したら消す
+  const DRILL_MISS_KEY = "settai-mahjong-drill-miss", DRILL_MISS_MAX = 20;
+  const missKey = p => JSON.stringify([p.view.seat, p.view.hand, p.view.drawn, p.view.doraInd, p.form || null]);
+  function loadMiss() {
+    try {
+      const a = JSON.parse(localStorage.getItem(DRILL_MISS_KEY));
+      return Array.isArray(a) ? a.filter(m => m && m.view && Array.isArray(m.view.hand) && Array.isArray(m.view.doraInd) && Array.isArray(m.view.rivers) && typeof m.view.seat === "number") : [];
+    } catch (e) { return []; }
+  }
+  function saveMiss(list) { try { localStorage.setItem(DRILL_MISS_KEY, JSON.stringify(list.slice(-DRILL_MISS_MAX))); } catch (e) { /* 保存できなくても続ける */ } }
+  function noteMiss(p, wrong) {
+    if (!p) return;
+    const key = missKey(p), rest = loadMiss().filter(m => missKey(m) !== key);
+    saveMiss(wrong ? rest.concat([{ view: p.view, level: p.level, seat: p.seat, form: p.form || null }]) : rest);
+  }
   // URL の ?seed=<数> で、問題の乱数も固定する（確かめる用。作る順に seed, seed+1, …）
   const drSeed = PARAMS.has("seed") ? +PARAMS.get("seed") : null;
   /**
@@ -2017,14 +2047,14 @@
     });
   }
   function openDrill() {
-    dr.solved = dr.right = 0;
+    dr.solved = dr.right = 0; dr.redo = false; dr.redoSeen = new Set();
     $("#drillModal").classList.remove("hidden");
     drillNext();
   }
   function closeDrill() {
     if ($("#drillModal").classList.contains("hidden")) return;
     $("#drillModal").classList.add("hidden");
-    dr.token++; dr.next = null; dr.sc = null;
+    dr.token++; dr.next = null; dr.sc = null; dr.cur = null;
     stopRvEv();
     if (drWorker) { drWorker.terminate(); drWorker = null; }
   }
@@ -2032,7 +2062,16 @@
   function drillNext() {
     const token = ++dr.token, level = settings.drill;
     stopRvEv();
-    dr.sc = null; dr.failed = false; dr.sel = null;
+    dr.sc = null; dr.failed = false; dr.sel = null; dr.cur = null;
+    if (dr.redo) {
+      // 解き直し: 間違えた問題を古い順に、まだ出していないものを1つずつ。無くなったらふつうの問題へ戻る
+      const m = loadMiss().find(x => !dr.redoSeen.has(missKey(x)));
+      if (m) {
+        dr.redoSeen.add(missKey(m));
+        try { return drillShow(m, token, true); } catch (e) { console.error(e); noteMiss(m, false); dr.sc = null; return drillNext(); }
+      }
+      dr.redo = false;
+    }
     const pr = dr.next && dr.next.level === level ? dr.next.promise : drillFetch(level);
     dr.next = null;
     drawDrill(); // 「問題を作っています」で板が短くなるので、答えたときに下へ送った板（drillAnswer）は上へ戻る
@@ -2042,11 +2081,14 @@
       drillShow(p, token);
     });
   }
-  function drillShow(p, token) {
+  function drillShow(p, token, redo) {
     // form: 変則手の狙う形（表のシャンテン数と受け入れを、その形だけで数える。Review.rows が見る）
     const sc = { n: 0, view: p.view, cut: null, riichi: false, ai: null, aiRiichi: null, aiBest: null, aiGap: null, memo: "", others: null, marked: false, check: null, form: p.form || null };
-    dr.sc = sc; dr.grade = Drill.grade(p.view, sc.form); dr.ok = false;
+    dr.grade = Drill.grade(p.view, sc.form); dr.ok = false;
+    if (redo && !dr.grade) throw new Error("問題を採点できません"); // 解き直しの記録が壊れていたとき（呼び出し側で捨てる）
+    dr.sc = sc; dr.cur = p;
     startRvEv(sc, dr.grade ? dr.grade.rows : []); // 期待値は答える前から裏で計算しておく（出すのは答えたあと）
+    if (redo) return drawDrill(); // 解き直しの問題には Mortal の記録が無い。次の問題も先に作らない
     if (p.log && mortalOk) {
       Mortal.hint(mortalCl, p.log, p.view).then(h => {
         if (token !== dr.token || !h) return;
@@ -2065,6 +2107,7 @@
     dr.ok = dr.grade.correct.includes(Assist.evKey(kindOf(id), isRed(id)));
     dr.solved++;
     if (dr.ok) dr.right++;
+    noteMiss(dr.cur, !dr.ok); // 間違えたら記録・正解したら（記録にあれば）消す
     Sound.se("discard");
     drawDrill();
     // 盤面が大きいので、答え（正解・不正解の札と表）は板の下へはみ出す。手牌を板の上の端まで送って、答えを見せる（盤面は戻せば見える）
@@ -2073,8 +2116,10 @@
   }
   function drawDrill() {
     const sc = dr.sc, answered = !!sc && sc.cut !== null;
-    const lv = `<span class="seg dr-lv">${Drill.LEVELS.map(l => `<button type="button" data-dr-lv="${l}" class="${l === settings.drill ? "on" : ""}">${DRILL_LABEL[l]}</button>`).join("")}</span>`;
-    const head = `<div class="as-head rv-head"><span class="ttl">何切る問題</span>${lv}
+    const lv = `<span class="seg dr-lv">${Drill.LEVELS.map(l => `<button type="button" data-dr-lv="${l}" class="${l === settings.drill && !dr.redo ? "on" : ""}">${DRILL_LABEL[l]}</button>`).join("")}</span>`;
+    const missN = loadMiss().length;
+    const redoBtn = dr.redo ? '<button type="button" class="pill dr-redo on" data-dr-redo>解き直し中（やめる）</button>' : missN ? `<button type="button" class="pill dr-redo" data-dr-redo>解き直し ${missN}問</button>` : "";
+    const head = `<div class="as-head rv-head"><span class="ttl">何切る問題</span>${lv}${redoBtn}
       ${sc ? `<span class="dr-nth">この局の${sc.view.rivers[sc.view.seat].length + 1}打目</span>` : ""}
       ${dr.solved ? `<span class="dr-score">${dr.solved}問中${dr.right}問正解</span>` : ""}
       <button type="button" class="pill dr-next" data-dr-next ${sc ? "" : "disabled"}>次の問題</button></div>`;
@@ -2104,9 +2149,14 @@
     $("#drillBody").innerHTML = head + body;
   }
   $("#drillBody").addEventListener("click", e => {
+    if (e.target.closest("[data-dr-redo]")) {
+      dr.redo = !dr.redo; dr.redoSeen = new Set();
+      return drillNext();
+    }
     const lv = e.target.closest("[data-dr-lv]");
     if (lv) {
-      if (lv.dataset.drLv === settings.drill) return;
+      if (lv.dataset.drLv === settings.drill && !dr.redo) return;
+      dr.redo = false;
       settings.drill = lv.dataset.drLv;
       saveSettings();
       dr.next = null; // 先に作った問題は前の難しさのもの

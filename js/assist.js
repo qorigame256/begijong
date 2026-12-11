@@ -494,7 +494,24 @@
       const info = tenpaiInfo(countsOf(base), melds, akaOf(base, ms), ctx, vis, river);
       if (info) { info.furiten = !!view.furiten; out.now = info; }
     }
+    if (!form) out.pushPull = pushPull(view, out.shanten, ids);
     return out;
+  }
+
+  // ---------- 押し引きの目安（仕様書 6章 A7） ----------
+  /**
+   * 立直している他家がいて、自分は立直していないときの「押す・様子見・降り」の目安。そうでなければ null。
+   * 自分のシャンテン数（切る番なら切ったあと。0 以下は聴牌）だけで決める。立直者が1人: 聴牌なら押し・1シャンテンなら様子見・それより遠いなら降り。
+   * 2人以上: 聴牌でも様子見・1シャンテン以上は降り（Claude が置いた目安）。safe は手牌（ツモ牌を含む）にある現物の枚数。
+   */
+  function pushPull(view, shanten, ids) {
+    const seats = riichiSeats(view);
+    if (!seats.length || view.riichi[view.seat] || view.riichiPending === view.seat) return null;
+    const n = seats.length, s = Math.max(0, shanten);
+    const verdict = n === 1 ? (s === 0 ? "push" : s === 1 ? "watch" : "fold") : (s === 0 ? "watch" : "fold");
+    const def = defense(view);
+    const safe = def ? ids.filter(id => def[kindOf(id)] === DEF.genbutsu).length : 0;
+    return { verdict, riichi: n, shanten: shanten, safe };
   }
 
   // ---------- 鳴きの前に見ること ----------

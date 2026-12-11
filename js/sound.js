@@ -242,6 +242,7 @@
       win(t) { [79, 83, 86, 91, 95].forEach((m, i) => bell(seBus, m, t + i * 0.06, 0.15, { ...B5, dur: 0.55 })); for (const m of [55, 67, 71, 74]) epiano(seBus, m, t + 0.3, 0.3, 0.12, 0.1); },
       ryukyoku(t) { [79, 76, 71].forEach((m, i) => bell(seBus, m, t + i * 0.14, 0.18, { ...B5, dur: 0.35 })); },
       start(t) { bell(seBus, 91, t, 0.16, { ...B5, dur: 0.35 }); },
+      tenpai(t) { [86, 91].forEach((m, i) => bell(seBus, m, t + i * 0.08, 0.13, { ...B5, dur: 0.4 })); }, // 聴牌の知らせ（仕様書 6章 A7）
       end(t) { for (const m of [55, 67, 71, 74, 78]) epiano(seBus, m, t, 0.6, 0.12, 0.1); bell(seBus, 91, t, 0.16, { ...B5, dur: 0.7 }); },
       // 結果の板で役が1つ出るたび（yaku0〜yaku7。1つ目から音が1段ずつ上がる）と、点数が出たとき（満貫以上は totalBig）
       total(t) { [79, 83, 86].forEach(m => bell(seBus, m, t, 0.08, { ...B5, dur: 0.5 })); epiano(seBus, 55, t, 0.4, 0.05, 0.1); },

@@ -293,6 +293,11 @@ button { font-family: inherit; color: inherit; }
 .a-badge { font-family: var(--serif); font-weight: 700; font-size: calc(var(--u) * 1.7); letter-spacing: .08em; color: var(--gold2); }
 .a-badge.tenpai { background: linear-gradient(#f8e2a0, #c99c40); border-color: #fff0c0; color: #2a1a05; text-shadow: none; }
 .a-pill.bad { font-size: calc(var(--u) * 1.5); background: rgba(120, 20, 20, .85); border-color: rgba(255, 150, 150, .6); }
+.a-pill.pp { font-size: calc(var(--u) * 1.5); font-weight: 700; }
+.a-pill.pp i { font-style: normal; font-weight: 400; font-size: .85em; opacity: .85; }
+.a-pill.pp.push { background: rgba(90, 70, 20, .9); color: var(--gold2); }
+.a-pill.pp.watch { color: #e9e3c8; }
+.a-pill.pp.fold { background: rgba(20, 60, 100, .88); border-color: rgba(150, 200, 255, .6); color: #d7ebff; }
 .a-yaku { font-size: calc(var(--u) * 1.45); padding: calc(var(--u) * 0.2) calc(var(--u) * 0.8); border-style: dashed; }
 .a-yaku.sure { border-style: solid; background: rgba(90, 70, 20, .82); color: var(--gold2); }
 .a-lab { font-size: calc(var(--u) * 1.4); color: #a9b8b2; }
@@ -459,6 +464,8 @@ button { font-family: inherit; color: inherit; }
   text-shadow: 0 0 calc(var(--u) * 1.2) rgba(216, 181, 106, .8);
   color: var(--gold2);
 }
+.bubble.tenpai { font-size: calc(var(--u) * 5.2); color: var(--gold2); text-shadow: 0 0 calc(var(--u) * 1.2) rgba(255, 214, 120, .9), 0 calc(var(--u) * .3) 0 #3a2505; } /* 聴牌の知らせ（仕様書 6章 A7）。手牌より上に出す */
+.bubble.tenpai.p0 { top: 66%; }
 .bubble.p0 { left: 50%; top: 79%; }
 .bubble.p1 { left: 79%; top: 50%; }
 .bubble.p2 { left: 50%; top: 21%; }
@@ -897,6 +904,7 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 /* 何切る問題（仕様書 6.13章）: 振り返りの板と同じ盤面・表に、難しさ・成績・正解の印を足す */
 .dr-lv button { padding: 5px 14px; font-size: 13px; }
 .dr-score { font-size: 13px; color: #cfd8d3; font-variant-numeric: tabular-nums; }
+.rv-head .dr-redo.on { background: rgba(90, 70, 20, .9); color: var(--gold2); border-color: rgba(216, 181, 106, .8); }
 .rv-head .dr-next { margin-left: auto; }
 .rv-head .dr-next:disabled { opacity: .35; cursor: default; }
 .rv-hand.dr-ask .tile { cursor: pointer; transition: translate .12s; }
