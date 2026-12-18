@@ -6,7 +6,8 @@
  *   t = new Table({ game: Game の opts, humans: [人が座る席], cpu: CPU の強さ（"weak" | "normal" | "strong" | "mortal"。mortal のときは mortal: Mortal.client と Mortal: mortal.js も渡す）, openHands: 全員の手牌を開けるか, send(seat, packet), timing, onEnd, onError });
  *     onEnd(summary) は終局したときに1回。summary は戦績の記録に使う {names, humans, length, final, tally: {rounds, wins[4], dealins[4]}}。
  *   t.start();
- *   t.submit(seat, { t: "act", ask, action })  人の行動（ask は packet.ask をそのまま返す。古い問いへの答えは捨てる）
+ *   t.submit(seat, { t: "act", ask, action, auto })  人の行動（ask は packet.ask をそのまま返す。古い問いへの答えは捨てる。auto: 補助ボタン・立直後のツモ切りが答えた）
+ *   t.submit(seat, { t: "undo" })             一手戻す（仕様書 6.15章。人が1人の対局だけ）
  *   t.submit(seat, { t: "next" })              局の結果を見終えた
  *   t.setConnected(seat, bool)                 切断中の人の席は CPU が代わりに打つ。戻ったらいまの状態を送り直す
  *   t.resync(seat)                             その席へいまの状態を送り直す
@@ -23,6 +24,8 @@
  *   rigShown  「牌操作あり」の札を出すか
  *   open      手牌を開けている間（仕様書 6.7章）だけ、席ごとの {hand: ツモった牌を除いた手（小さい順）, drawn: ツモった牌 | null}。受け取る席の分は null。
  *             開けていないとき・局の前は null。view には入れない（CPU とアシストは view だけを見るので、開いた手を使わない）。
+ *   canUndo   一手戻せるか（仕様書 6.15章。人が1人の対局で、この局に戻せる手があるとき）
+ *   undone    一手戻した直後の1回だけ、取り消した答えの問いの番号（ask）。その番号以上の答えは無かったことになる。ほかは null
  *   rvHands   局の結果が出てから（phase が roundEnd・gameEnd の間）だけ、この局でこの席に出した問いの番号ごとの、問いを出した時点の相手の手
  *             {ask: open と同じ形}（振り返り用。仕様書 6.11章「相手の手」）。局の途中は null（対局中に手がもれないように）。
  */
@@ -97,6 +100,8 @@
       this.cpuCall = null; // 鳴きの問いへの CPU の答え {pend: g.pending, acts: {席: 行動}}（配る前に決める。_planCpuCalls）
       this.hold = null; // CPU の答えだけで結果が決まる鳴きの問い（g.pending）。人の席へは問いを出さない
       this.waker = null;
+      this.undos = []; // 一手戻す先（仕様書 6.15章）。この局の、人が自分で答える直前の状態 {g, ask, ...}。局が変わったら空にする
+      this.undone = [null, null, null, null]; // 次に配る packet の undone
     }
 
     start() {
@@ -178,6 +183,8 @@
         retry: !!retry,
         rigShown: !!(g.rig.config.showToAll && g.rig.active),
         open: this._openHands(seat),
+        canUndo: this._undoOk() && this.undos.length > 0,
+        undone: this._takeUndone(seat),
         // 振り返りの相手の手（仕様書 6.11章）。局の結果が出るまでは送らない（対局中に手がもれないように）
         rvHands: g.phase === "roundEnd" || g.phase === "gameEnd" ? this.askHands[seat] : null,
       };
@@ -213,20 +220,61 @@
         if (g.phase === "roundEnd") { this.confirmed.add(seat); this._wake(); }
         return;
       }
+      if (msg.t === "undo") { this.undo(seat); return; }
       if (msg.t !== "act") return;
       const o = g.pending[seat];
       if (!o || seat in g.responses || o !== this.askObj[seat] || msg.ask !== this.ask[seat] || this._auto(seat, o) || this._held()) return; // 古い問いへの答え
       const action = cleanAction(o, msg.action);
+      // 自分で答えた手だけを戻す先にする（自動で答えた番へ戻すと、すぐまた自動で進むため。仕様書 6.15章）
+      const save = action && !msg.auto && this._undoOk() ? this._undoPoint(msg.ask) : null;
       try {
         if (!action) throw new Error("行動の形が合いません");
         g.act(seat, action);
       } catch (e) {
         return this._sendTo(seat, true);
       }
+      if (save) this.undos.push(save);
       if (action.type === "discard") this.pause = true;
       this.dirty = true;
       this._wake();
     }
+    // ---------- 一手戻す（仕様書 6.15章） ----------
+    /** 人が1人の対局か（人が2人以上だと、ほかの人の手番も巻き戻るので使わない）。 */
+    _undoOk() { return this.human.filter(Boolean).length === 1; }
+    _takeUndone(seat) { const n = this.undone[seat]; this.undone[seat] = null; return n; }
+    /** いまの状態を、問い ask に答える直前の戻す先として写す（卓が持つ CPU の乱数・Mortal の記録・集計も）。写せなければ null。 */
+    _undoPoint(ask) {
+      try {
+        const mo = this.mortal;
+        return {
+          g: this.g.snapshot(), ask, cpuRng: this.cpuRng.state(),
+          tally: structuredClone(this.tally), tallied: this.tallied,
+          mortal: mo ? { logs: mo.logs.map(l => l.save()), fed: mo.fed.slice() } : null,
+        };
+      } catch (e) {
+        console.error(e); // 写せないときは戻す先を作らないだけで、対局は止めない
+        return null;
+      }
+    }
+    /** 一手戻す。戻せたら true。戻した状態を、できごとを送り直さずに配る（packet の undone で、取り消した答えを知らせる）。 */
+    undo(seat) {
+      if (!this.alive || !this._isHuman(seat) || !this._undoOk() || !this.undos.length) return false;
+      if (this.g.phase === "gameEnd") return false;
+      const u = this.undos.pop(), g = this.g, mo = this.mortal;
+      g.restore(u.g);
+      this.cpuRng.state(u.cpuRng);
+      this.tally = u.tally; this.tallied = u.tallied;
+      if (mo && u.mortal) { u.mortal.logs.forEach((s, i) => mo.logs[i].load(s)); mo.fed = u.mortal.fed.slice(); }
+      // 進行役が待つ前に決めていたこと（打牌の直後の間・CPU の鳴きの答え・考える間）は捨てる。_loop は起きたあと最初から見直す
+      this.confirmed.clear();
+      this.cpuCall = null; this.hold = null; this.pause = false; this.thought = null;
+      for (let s = 0; s < 4; s++) { this.evSent[s] = g.events.length; this.undone[s] = this.human[s] ? u.ask : null; }
+      this.dirty = true;
+      this._push();
+      this._wake();
+      return true;
+    }
+
     setConnected(seat, on) {
       if (!this.human[seat] || this.connected[seat] === !!on) return;
       this.connected[seat] = !!on;
@@ -293,6 +341,7 @@
       const g = this.g;
       if (first) g.startRound(); else g.nextRound();
       this.confirmed.clear();
+      this.undos = []; // 次の局へ進んだら、前の局へは戻れない（仕様書 6.15章）
       this.dirty = true;
       if (g.phase !== "gameEnd") { this.round++; this.askHands = [{}, {}, {}, {}]; } // 終局なら最後の局の分を残す（最後の画面の送り直しにも載せる）
     }

@@ -258,6 +258,40 @@
     return tenpaiInfo(countsOf(ids), calcMelds(ms), akaOf(ids, ms), ctxOf(view, riichi ? 1 : myRiichi(view)), visibleCounts(view), river);
   }
 
+  /**
+   * id を切ったあと、種類 k を引いて聴牌に戻るときの待ち（シャンテン戻しの牌の「進む牌」ごと。仕様書 6章 A2）。
+   * 引いたあと切る牌は、聴牌になる牌のうち待ちの残り枚数が最多のもの（同じならロンの点が高いもの → 種類の小さいもの）。
+   * → {cut: 切る牌の種類, ...tenpaiInfo の中身}。聴牌に戻れなければ null。引く牌は赤でない牌として数える。
+   */
+  function tenpaiByDraw(view, id, k) {
+    const ids = ownIds(view).filter(t => t !== id);
+    if (ids.length % 3 !== 1) return null;
+    const ms = view.melds[view.seat], melds = calcMelds(ms), nm = melds.length;
+    const c = countsOf(ids);
+    c[k]++;
+    const vis = visibleCounts(view);
+    vis[k]++; // 引いた牌も見えている牌に入れる（待ちの残り枚数）
+    const ctx = ctxOf(view, myRiichi(view)), river = riverSet(view);
+    river.add(kindOf(id));
+    let best = null, bestLeft = -1, bestPt = -1;
+    for (let j = 0; j < 35; j++) {
+      if (!c[j] || j === k) continue; // 引いた牌をそのまま切ると、元の1シャンテンに戻るだけ
+      c[j]--;
+      if (MJ.shanten(c, nm) === 0) {
+        const red = ids.filter(t => kindOf(t) === j);
+        const aka = akaOf(ids, ms) - (red.length && red.every(isRed) ? 1 : 0); // 赤しか無い種類を切るときだけ赤を減らす
+        const rv = new Set(river).add(j);
+        const t = tenpaiInfo(c, melds, aka, ctx, vis, rv);
+        if (t) {
+          const left = t.waits.reduce((s, w) => s + w.left, 0), pt = Math.max(0, ...t.waits.map(w => (w.ron ? w.ron.points : 0)));
+          if (left > bestLeft || (left === bestLeft && pt > bestPt)) { best = Object.assign({ cut: j }, t); bestLeft = left; bestPt = pt; }
+        }
+      }
+      c[j]++;
+    }
+    return best;
+  }
+
   // ---------- 狙える役 ----------
   /** 対々和だけを目指したときのシャンテン数（副露 nm 組は刻子・槓子とする）。 */
   function toitoiShanten(c, nm) {
@@ -697,5 +731,5 @@
     return rows;
   }
 
-  return { analyze, handState, formShanten, FORMS, tenpaiAfter, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, evKey, yakuInfo, YAKU, CHANCE };
+  return { analyze, handState, formShanten, FORMS, tenpaiAfter, tenpaiByDraw, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, evKey, yakuInfo, YAKU, CHANCE };
 });

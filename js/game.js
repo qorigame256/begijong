@@ -27,16 +27,23 @@
   }
   /** 牌の並べ替え（写しは元の牌の隣に並ぶ。万能牌は左の端）。 */
   const byTile = (a, b) => (b >= MJ.WILD) - (a >= MJ.WILD) || (a % 136) - (b % 136) || a - b;
+  /** 乱数。f.state() でいまの状態を読み、f.state(x) で戻す（一手戻す。仕様書 6.15章）。 */
   function mulberry32(seed) {
     let a = seed >>> 0;
-    return function () {
+    const f = function () {
       a = (a + 0x6D2B79F5) >>> 0;
       let t = a;
       t = Math.imul(t ^ (t >>> 15), t | 1);
       t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
+    f.state = x => (x === undefined ? a : (a = x >>> 0));
+    return f;
   }
+  // 一手戻す（snapshot）で写さない Game の項目: 乱数（state で別に持つ）・牌操作（RIG_SNAP の項目だけ写す）・できごと（足すだけなので数だけ持つ）
+  const SNAP_SKIP = new Set(["rng", "rig", "events"]);
+  // 写す牌操作の項目。config（設定）は写さない（戻したあとも、いまの設定のまま効く。仕様書 6.15章）
+  const RIG_SNAP = ["round", "reserved", "pool", "extraSeq", "preDora", "doraWants"];
   /** 13枚（副露 nm 組）の手の待ち牌の種類。all: 手に4枚以上ある牌も数える（牌操作の写しで5枚目が出る局のロン・フリテン用）。 */
   function waitsOf(c, nm, all) {
     const out = [];
@@ -704,6 +711,24 @@
       this.pending = {}; this.responses = {};
       this.phase = "roundEnd";
       this._emit({ t: "roundEnd" });
+    }
+
+    // ---------- 一手戻す（仕様書 6.15章） ----------
+    /** いまの状態の写し（restore に渡す）。乱数の状態も入れる（戻したあと同じ牌が来る）。 */
+    snapshot() {
+      const own = {}, rig = {};
+      for (const k of Object.keys(this)) if (!SNAP_SKIP.has(k)) own[k] = this[k];
+      for (const k of RIG_SNAP) rig[k] = this.rig[k];
+      // 1回の structuredClone で写す（rig.pool と r.pool は同じ配列。別々に写すと、戻したあとで別の袋になる）
+      return { data: structuredClone({ own, rig }), events: this.events.length, rng: this.rng.state() };
+    }
+    /** snapshot の時点へ戻す。 */
+    restore(snap) {
+      const d = structuredClone(snap.data); // 同じ写しから何回戻しても、写しの中身が変わらないように
+      Object.assign(this, d.own);
+      Object.assign(this.rig, d.rig);
+      this.events.length = snap.events;
+      this.rng.state(snap.rng);
     }
 
     // ---------- 局の移り変わりと終局 ----------

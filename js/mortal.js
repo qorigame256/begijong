@@ -40,6 +40,9 @@
     constructor(seat) { this.seat = seat; this.ok = false; this.list = []; this.meldSeen = [0, 0, 0, 0]; this.kakanSeen = [new Set(), new Set(), new Set(), new Set()]; }
     /** 記録を捨てて、次の局の最初まで使わない。 */
     breakOff() { this.ok = false; this.list = []; }
+    /** いまの記録の写し（一手戻す。仕様書 6.15章）。load で戻す。 */
+    save() { return structuredClone({ ok: this.ok, list: this.list, meldSeen: this.meldSeen, kakanSeen: this.kakanSeen }); }
+    load(s) { Object.assign(this, structuredClone(s)); }
 
     feed(events, view) {
       if (!events || !events.length) return;

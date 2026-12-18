@@ -321,6 +321,9 @@ button { font-family: inherit; color: inherit; }
 .a-wait.weak b { color: #ffb38a; }
 .a-wait.bad b { color: #ff8f8f; }
 .a-wait.on .tile .face { outline: calc(var(--u) * 0.25) solid #ffd76a; }
+.a-lab.a-via { display: inline-flex; align-items: center; gap: calc(var(--u) * 0.4); white-space: nowrap; } /* 「〇を引いて〇を切ると」（牌を文の中に横に並べる） */
+.a-uke.pick { cursor: pointer; } /* シャンテン戻しの進む牌: 触れると聴牌に戻ったときの待ちを出す（仕様書 6章 A2） */
+.a-uke.on .tile .face { outline: calc(var(--u) * 0.25) solid #ffd76a; }
 .a-pt { color: #cfd8d3; }
 .a-pt b { font-size: calc(var(--u) * 1.7); font-variant-numeric: tabular-nums; color: var(--gold2); }
 /* 期待値（切る牌に触れている間） */

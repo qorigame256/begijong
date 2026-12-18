@@ -104,6 +104,7 @@
   let mortalOk = false; // 箱につながる
   let mlog = null; // 自分の席の mjai の記録（届いた packet から作る）
   let mh = null; // いまの問いのヒント {ask, session, done, data}
+  let mlogSaves = []; // 一手戻す（仕様書 6.15章）ための、自分で答える直前の mlog の写し {ask, log}（この局の分）
   const mortalWanted = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) || settings.mortal;
   /** 箱につながるかを確かめ直す（はじめの画面を出すたび。対局中は確かめない）。 */
   let mortalProbedAt = -1e9;
@@ -385,6 +386,9 @@
   let asst = null, callAsst = null; // いまの packet の計算結果（手の分・鳴きの問いの分）。使うまとまりが無いときは null（callAsst は guard が切でも null）
   let hoverId = null, hoverKind = null; // マウスが乗っている自分の手牌の id と、乗っている牌の種類（手牌以外も）
   let focusWait = null; // 役と点数を出している待ち牌の種類
+  let focusUkeId = null; // focusUke を選んだときに触れていた切る牌の id
+  let focusUke = null; // シャンテン戻しの牌に触れている間、聴牌に戻ったときの待ちを出している「進む牌」の種類（仕様書 6章 A2。触れる牌が変わったら外す）
+  const ukeMemo = new Map(); // その待ちの計算結果（"切る牌の id:引く牌の種類" ごと。packet が変わったら捨てる）
   const riichiMemo = new Map(); // 立直して切ったときの待ち（切る牌の id ごと。packet が変わったら捨てる）
   const auto = { win: true, tsumogiri: false, noCall: false }; // 補助ボタン。局が始まるたびに戻す（resetAuto。自動和了は入、ほかは切）
   /** 補助ボタンを局の始まりの状態へ戻す（自動和了だけ入。本人決定 2026-12-01。仕様書 6章⑫） */
@@ -560,9 +564,9 @@
     shownRound = confirmedRound = resultRound = seenRound = -1;
     finalShown = false;
     uiMode = "normal"; choices = []; selected = null; setDiff(false);
-    asst = callAsst = null; hoverId = hoverKind = focusWait = null;
+    asst = callAsst = null; hoverId = hoverKind = focusWait = focusUke = null;
     stopEv();
-    mlog = mh = null;
+    mlog = mh = null; mlogSaves = [];
     fxQ = []; liveAnims = [];
     resetAuto();
     mark.game = mark.last = null; mark.pending = false; mark.n = 0; mark.round = []; mark.listOpen = false; mark.checked = false;
@@ -606,13 +610,21 @@
       resetAuto();
       autoCheck(); // 前の局の結果を受け取らずに次の局へ進んだ（つなぎ直し）ときも、前の局の打牌を見てから空にする
       mark.pending = false; mark.last = null; mark.round = []; mark.listOpen = false; mark.checked = false; // 前の局の打牌には、もう印を付けない
+      mlogSaves = [];
       drawAux();
     }
     if (p.retry) sentAsk = -1;
+    if (p.undone !== null && p.undone !== undefined) { sentAsk = -1; dropUndone(p.undone); } // 一手戻した（仕様書 6.15章）
     if (p.ask !== lastAsk || !v.options) { lastAsk = p.ask; uiMode = "normal"; selected = null; choices = []; }
     if (mortalOk) {
       if (!mlog || mlog.seat !== v.seat) mlog = new Mortal.Log(v.seat);
       if (p.retry && !p.events.length) mlog.breakOff(); // つなぎ直して途中のできごとが飛んだ（次の局から）
+      if (p.undone !== null && p.undone !== undefined) {
+        // 一手戻した: 取り消した答えの直前の記録へ戻す（写しが無ければ、この局は聞かない）
+        const sv = mlogSaves.find(x => x.ask === p.undone);
+        if (sv) mlog.load(sv.log); else mlog.breakOff();
+        mlogSaves = mlogSaves.filter(x => x.ask < p.undone);
+      }
       mlog.feed(p.events, v);
     }
     refreshAssist();
@@ -693,6 +705,7 @@
     applySame();
     $("#rigBadge").classList.toggle("hidden", !pkt.rigShown);
     drawMark();
+    drawUndo();
   }
   function centerHtml() {
     const doraTiles = [], n = doraSlots(v.doraInd.length), first = v.doraStart || 1;
@@ -849,6 +862,7 @@
   function refreshAssist() {
     asst = callAsst = null;
     riichiMemo.clear();
+    ukeMemo.clear();
     const a = myAssist();
     if (v) requestHint(); // 振り返りに残すため、アシストが全部切でも聞く
     if (!v || !(a.cut || a.hand || a.guard)) return stopEv(); // 全部切なら計算中の期待値も止める（仕様書 6章「切にすると計算もしない」）
@@ -954,9 +968,9 @@
     const d = asst.discards.get(id);
     if (!d) return null;
     // 切る牌のヒントが切のふだんの番は、切ると聴牌になる牌だけ（ほかの牌はいつもの帯のまま。本人決定 2026-12-02）
-    if (uiMode !== "riichi") return !a.cut && !d.tenpai ? null : { d, tenpai: d.tenpai };
+    if (uiMode !== "riichi") return !a.cut && !d.tenpai ? null : { d, id, tenpai: d.tenpai };
     if (!riichiMemo.has(id)) riichiMemo.set(id, Assist.tenpaiAfter(v, id, true)); // 立直の役と点数を入れて出す
-    return { d, tenpai: riichiMemo.get(id) };
+    return { d, id, tenpai: riichiMemo.get(id) };
   }
   const kindTile = k => tileBy(k, false);
   function yakuPills(res) {
@@ -1003,7 +1017,21 @@
       // 進む牌が多いとき（UKE_TILES_MAX 枚を超える）は、牌を並べず枚数だけ（本人決定 2026-11-20）
       // 切ると聴牌になる牌では、和了牌は残り0枚でも出す（仕様書 6章 A2「和了牌と残り枚数」）
       const uke = f.d.total > UKE_TILES_MAX ? [] : f.d.uke.filter(u => u.left > 0 || f.tenpai);
-      return h + `<span class="a-lab">進む牌</span>${uke.map(u => `<span class="a-uke">${kindTile(u.k)}<i>${u.left}</i></span>`).join("")}<span class="a-sum">${f.d.total}枚</span>`;
+      // テンパイからのシャンテン戻し（仕様書 6章 A2。本人決定 2026-12-18）: 進む牌に触れる・押すと、その牌を引いて聴牌に戻ったときの待ちを出す
+      const back = asst.shanten === 0 && f.d.shanten === 1;
+      if (focusUkeId !== f.id) { focusUkeId = f.id; focusUke = null; }
+      if (!back || !uke.some(u => u.k === focusUke)) focusUke = null;
+      const chip = u => back
+        ? `<span class="a-uke pick ${u.k === focusUke ? "on" : ""}" data-uke="${u.k}">${kindTile(u.k)}<i>${u.left}</i></span>`
+        : `<span class="a-uke">${kindTile(u.k)}<i>${u.left}</i></span>`;
+      h += `<span class="a-lab">進む牌</span>${uke.map(chip).join("")}<span class="a-sum">${f.d.total}枚</span>`;
+      if (focusUke === null) return h;
+      const key = `${f.id}:${focusUke}`;
+      if (!ukeMemo.has(key)) ukeMemo.set(key, Assist.tenpaiByDraw(v, f.id, focusUke));
+      const t = ukeMemo.get(key);
+      if (!t) return h;
+      return h + `<span class="a-lab a-via">${kindTile(focusUke)}を引いて${kindTile(t.cut)}を切ると</span>` +
+        (t.furiten ? '<span class="a-pill bad">フリテン</span>' : "") + waitsHtml(t);
     }
     if (!a.hand) return h;
     if (asst.now) return h + waitsHtml(asst.now);
@@ -1237,6 +1265,36 @@
     }, speed(first.wait));
   }
 
+  // ---------- 一手戻す（仕様書 6.15章。人が1人の対局だけ。戻せるかは進行役が packet の canUndo で知らせる） ----------
+  /** 補助ボタンの並びの「一手戻す」。局の結果の間は結果の板の側に出す。 */
+  function drawUndo() {
+    $("#undoBtn").classList.toggle("hidden", !(pkt && pkt.canUndo && v && v.phase !== "roundEnd" && v.phase !== "gameEnd"));
+  }
+  function doUndo() {
+    if (!port || !pkt || !pkt.canUndo) return;
+    uiMode = "normal"; selected = null; choices = [];
+    port({ t: "undo" });
+  }
+  /**
+   * 一手戻した。問いの番号 ask 以上の答えの場面を、この局の判断の一覧と振り返りから消す。
+   * 局の結果から戻したときは、打牌の自動チェックで拾った場面も外し、局の結果が出たときに選び直す（autoCheck）。
+   */
+  function dropUndone(ask) {
+    const gone = mark.round.filter(l => typeof l.ask === "number" && l.ask >= ask);
+    const drop = new Set(gone.map(l => l.scene));
+    for (const l of mark.round) {
+      if (!l.checked) continue;
+      l.checked = false;
+      delete l.scene.check;
+      if (!l.marked) drop.add(l.scene);
+    }
+    mark.round = mark.round.filter(l => !gone.includes(l));
+    mark.last = mark.round.length ? mark.round[mark.round.length - 1] : null;
+    mark.checked = false;
+    if (mark.game) { mark.game.scenes = mark.game.scenes.filter(s => !drop.has(s)); saveMark(); }
+    shownRound = -1; // 局の結果から戻した: 次に局が終わったら、結果の板をまた出す
+  }
+
   // ---------- 自分の入力 ----------
   /** auto: 補助ボタン・立直後のツモ切りが答えた。「鳴かない」の自動の見送りは振り返りの場面にしない（本人が判断していないため。押すと直前の本人の答えに付く） */
   function submit(action, auto) {
@@ -1251,7 +1309,9 @@
     render();
     // 参加者は net.send がつながっていないと false。1人用・部屋主は送り先が卓なので必ず届く。
     // 送れなかったときは「迷った」の予約（mark.pending）も残り、答え直した場面に付く
-    const sent = port({ t: "act", ask, action }) !== false;
+    // 自分で答えた手だけが「一手戻す」の戻る先になる（auto を送る。仕様書 6.15章）。Mortal のヒントの記録も、戻せるように答える前の形を取っておく
+    if (!auto && mortalOk && mlog && mode !== "guest") mlogSaves.push({ ask, log: mlog.save() });
+    const sent = port({ t: "act", ask, action, auto: !!auto }) !== false;
     if (note) note.ask = ask; // 局の結果が出てから届く相手の手（rvHands）と突き合わせる
     if (sent && note) { addNote(note); drawMark(); }
   }
@@ -1295,11 +1355,18 @@
     focusWait = k;
     updateAssist();
   }
+  function setFocusUke(k) {
+    if (k === focusUke) return;
+    focusUke = k;
+    updateAssist();
+  }
   board.addEventListener("click", e => {
     const btn = e.target.closest("[data-act]");
     if (btn) return onAct(btn.dataset.act, btn.dataset.i);
     const w = e.target.closest(".a-wait[data-wait]");
     if (w) return setFocusWait(+w.dataset.wait);
+    const u = e.target.closest(".a-uke[data-uke]");
+    if (u) return setFocusUke(+u.dataset.uke);
     const t = e.target.closest(".pos0 .hand .tile[data-id]");
     if (t) return onTile(+t.dataset.id, e.pointerType);
     // 中央の四角（四隅の点数の札も中央の四角の中にある）: 自分との点差を出す。出している間に押すと、すぐ点数に戻る
@@ -1321,21 +1388,41 @@
   }
   // マウスが乗っている牌: 自分の手牌なら帯に「切ったあと」を出し、どの牌でも同じ種類の牌を光らせる（タッチは1回目のタップで選んだ牌が同じ役目）
   function setHover(id, k) {
+    clearTimeout(hoverOff);
+    hoverOff = null;
     const idChanged = id !== hoverId, kChanged = k !== hoverKind;
     hoverId = id; hoverKind = k;
-    if (idChanged) updateAssist();
+    if (idChanged) { focusUke = null; updateAssist(); }
     if (kChanged) applySame();
   }
+  // 手牌から帯へマウスを動かす間（間の卓の上を通る）、触れていた切る牌をすぐには外さない。帯に着いたら、触れていた牌の帯のまま、帯の札（待ち・進む牌）を選べる
+  const HOVER_KEEP_MS = 400;
+  let hoverOff = null;
   board.addEventListener("pointerover", e => {
     if (e.pointerType !== "mouse") return;
-    const w = e.target.closest(".a-wait[data-wait]");
-    if (w) setFocusWait(+w.dataset.wait);
+    // 先に場所を調べる（帯の札を選ぶと帯が描き直され、e.target が盤面から外れて closest が効かなくなる）
+    const w = e.target.closest(".a-wait[data-wait]"), u = e.target.closest(".a-uke[data-uke]"), inBand = !!e.target.closest(".assist");
     const t = e.target.closest(".tile[data-k]");
     const own = t && t.dataset.id !== undefined && t.closest(".pos0 .hand") ? +t.dataset.id : null;
+    if (w) setFocusWait(+w.dataset.wait);
+    if (u) setFocusUke(+u.dataset.uke);
+    if (inBand && hoverId !== null) {
+      clearTimeout(hoverOff); hoverOff = null;
+      if ((t ? +t.dataset.k : null) !== hoverKind) { hoverKind = t ? +t.dataset.k : null; applySame(); }
+      return;
+    }
+    if (own === null && hoverId !== null) {
+      // 手牌の外へ出た: 同じ種類の光はすぐ変え、帯は少し待ってから戻す
+      const k = t ? +t.dataset.k : null;
+      if (k !== hoverKind) { hoverKind = k; applySame(); }
+      if (!hoverOff) hoverOff = setTimeout(() => { hoverOff = null; setHover(null, hoverKind); }, HOVER_KEEP_MS);
+      return;
+    }
     setHover(own, t ? +t.dataset.k : null);
   });
   board.addEventListener("pointerleave", () => setHover(null, null));
   $("#markBtn").addEventListener("click", () => onMark());
+  $("#undoBtn").addEventListener("click", () => doUndo());
   $("#markListBtn").addEventListener("click", () => { mark.listOpen = !mark.listOpen; drawMark(); });
   $("#markList").addEventListener("click", e => {
     if (e.target.closest("[data-ml-close]")) { mark.listOpen = false; return drawMark(); }
@@ -1420,6 +1507,7 @@
       return drawMark();
     }
     if (e.target.closest("[data-review]")) return mark.game && openReview(mark.game.id);
+    if (e.target.closest("[data-undo]")) return doUndo();
     const b = e.target.closest("[data-close]");
     if (!b) return;
     if (b.dataset.close === "next") {
@@ -1564,7 +1652,9 @@
     resultRound = round;
     // 「迷った」: 局が終わる前に切った牌（放銃した牌など）に、板が出たあとでも印を付けられる（仕様書 6.11章）
     const mk = mark.last ? `<button type="button" class="bigbtn small ghost mark-res ${mark.last.marked ? "on" : ""}" data-mark>迷った</button>` : "";
-    modal(`<div class="card">${body}<div class="card-foot">${mk}<button type="button" class="bigbtn small" data-close="next">次へ</button></div></div>`);
+    // 一手戻す（仕様書 6.15章）: 放銃・相手の和了・流局の前へ戻せる
+    const ud = pkt.canUndo ? `<button type="button" class="bigbtn small ghost" data-undo>一手戻す</button>` : "";
+    modal(`<div class="card">${body}<div class="card-foot">${mk}${ud}<button type="button" class="bigbtn small" data-close="next">次へ</button></div></div>`);
     // 点数の表が出てから 0.4秒で数え始める（流局の板は表がはじめから出ているので 0.4秒）
     countScores(res.type === "win" ? speed((scoresAt + 0.4) * 1000) : speed(400));
   }
