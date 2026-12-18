@@ -464,8 +464,6 @@ button { font-family: inherit; color: inherit; }
   text-shadow: 0 0 calc(var(--u) * 1.2) rgba(216, 181, 106, .8);
   color: var(--gold2);
 }
-.bubble.tenpai { font-size: calc(var(--u) * 5.2); color: var(--gold2); text-shadow: 0 0 calc(var(--u) * 1.2) rgba(255, 214, 120, .9), 0 calc(var(--u) * .3) 0 #3a2505; } /* 聴牌の知らせ（仕様書 6章 A7）。手牌より上に出す */
-.bubble.tenpai.p0 { top: 66%; }
 .bubble.p0 { left: 50%; top: 79%; }
 .bubble.p1 { left: 79%; top: 50%; }
 .bubble.p2 { left: 50%; top: 21%; }
@@ -712,6 +710,12 @@ button { font-family: inherit; color: inherit; }
 .fold.open > .fold-body { display: flex; }
 .fold.wide > .fold-body { padding: 2px 8px 10px; align-items: stretch; } /* 牌操作は席の箱が自分の枠を持つので、余白を詰める（幅 360px のスマホで箱がはみ出さないように） */
 .fold-body .opt-row { width: 100%; }
+/* 持ち点の「席ごと」（仕様書 3章）。切り替えは本場の欄などと同じ置き方、席の欄は 2×2 に並べる（幅 360px のスマホで収まるように） */
+#folds label.chk { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; cursor: pointer; }
+.fold-body .start-seats { display: grid; grid-template-columns: repeat(2, auto); justify-content: center; gap: 8px 16px; }
+.start-seat { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+.start-seat > span { width: 3em; text-align: right; color: var(--gold2); }
+.start-seat .num-input { width: 104px; }
 .fold-body .opt-lab { flex: none; width: 38%; text-align: right; }
 .fold .rig-head .ttl { display: none; }
 /* 参加者の画面は畳まずに中身だけ出す（出す項目が和了の演出の1行だけなので） */

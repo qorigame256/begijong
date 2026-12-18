@@ -104,13 +104,17 @@
 
   class Game {
     /**
-     * opts: {length: "east"|"south"|"full", start: 持ち点, doraStart: 局の始めのドラ表示牌の枚数（1〜3）, suukan: 四槓散了あり（false でなし）,
+     * opts: {length: "east"|"south"|"full", start: 持ち点, starts: 席ごとの持ち点 [4]（start より優先）, doraStart: 局の始めのドラ表示牌の枚数（1〜3）, suukan: 四槓散了あり（false でなし）,
      *        suucha: 四家立直の途中流局あり（false でなし）, honbaPts・notenPts・kyotakuPts: 本場・ノーテン罰符・立直の供託の点（POINT_RULES）,
      *        seed, names: [4], rig: 牌操作の設定（rig.js）, chicha: 起家の席}
      */
     constructor(opts = {}) {
       this.length = cleanLength(opts.length);
-      this.start = cleanStart(opts.start === undefined ? START_SCORE : opts.start);
+      // 持ち点。starts（席ごと。仕様書 3章。本人決定 2026-12-18）があればそれ、無ければ start を4人に。
+      // this.start は4人の平均（延長の目標をここから決める）。終局の点は各自の持ち点（this.starts[席]）から数える
+      const base = cleanStart(opts.start === undefined ? START_SCORE : opts.start);
+      this.starts = Array.isArray(opts.starts) && opts.starts.length === 4 ? opts.starts.map(cleanStart) : [base, base, base, base];
+      this.start = this.starts.reduce((a, b) => a + b, 0) / 4;
       this.doraStart = cleanDoraStart(opts.doraStart);
       for (const name in POINT_RULES) this[name] = cleanPoint(name, opts[name]);
       this.suukan = opts.suukan !== false;
@@ -120,7 +124,7 @@
       this.rng = mulberry32(this.seed);
       this.names = opts.names || ["あなた", "CPU 1", "CPU 2", "CPU 3"];
       this.rig = new Rig(opts.rig, this.rng);
-      this.scores = [this.start, this.start, this.start, this.start];
+      this.scores = this.starts.slice();
       this.chicha = opts.chicha !== undefined ? opts.chicha : Math.floor(this.rng() * 4);
       this.bakaze = 0; // 0=東 1=南 2=西 3=北
       this.kyoku = 0; // 0〜3
@@ -532,7 +536,7 @@
       const r = this.r, hand = r.hands[seat];
       this._flipPendingKanDora();
       const ids = hand.filter(t => kindOf(t) === k).slice(0, 4); // 5枚以上（牌操作の写し）なら残りは手に残す
-      r.hands[seat] = hand.filter(t => !ids.includes(t));
+      r.hands[seat] = hand.filter(t => !ids.includes(t)).sort(byTile); // ツモ牌を右端に残さない
       r.melds[seat].push({ type: "ankan", tiles: ids, called: null, from: null });
       r.noCalls = false; r.drawn = null;
       this._emit({ t: "call", seat, type: "ankan", from: seat });
@@ -544,6 +548,7 @@
       this._flipPendingKanDora();
       const meld = r.melds[seat].find(m => m.type === "pon" && kindOf(m.tiles[0]) === kindOf(id));
       hand.splice(hand.indexOf(id), 1);
+      hand.sort(byTile); // ツモ牌を右端に残さない
       meld.type = "kakan"; meld.tiles.push(id); meld.added = id;
       r.noCalls = false; r.drawn = null;
       this._emit({ t: "call", seat, type: "kakan", from: seat });
@@ -737,7 +742,7 @@
       this.kyotaku = 0;
       this.final = {
         order, scores: this.scores.slice(),
-        points: order.map((s, i) => Math.round(((this.scores[s] - this.start) / 1000 + UMA[i]) * 10) / 10),
+        points: order.map((s, i) => Math.round(((this.scores[s] - this.starts[s]) / 1000 + UMA[i]) * 10) / 10),
       };
       this.phase = "gameEnd";
       this.pending = {};
@@ -751,7 +756,7 @@
       const v = {
         seat, names: this.names, scores: this.scores.slice(), chicha: this.chicha, oya: this.oya,
         bakaze: this.bakaze, kyoku: this.kyoku, honba: this.honba, kyotaku: this.kyotaku,
-        phase: this.phase, length: this.length, start: this.start, doraStart: this.doraStart, suukan: this.suukan, suucha: this.suucha,
+        phase: this.phase, length: this.length, start: this.start, starts: this.starts.slice(), doraStart: this.doraStart, suukan: this.suukan, suucha: this.suucha,
         honbaPts: this.honbaPts, notenPts: this.notenPts, kyotakuPts: this.kyotakuPts,
         options: this.pending[seat] && !(seat in this.responses) ? this.pending[seat] : null,
         result: this.result, final: this.final,

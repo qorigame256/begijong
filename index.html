@@ -33,6 +33,14 @@
           <div class="opt-row">
             <span class="opt-lab">持ち点</span>
             <input type="number" id="startInput" class="num-input" min="1000" max="1000000" step="1000" inputmode="numeric">
+            <label class="chk"><input type="checkbox" id="startEach">席ごと</label>
+          </div>
+          <!-- 席ごとの持ち点（仕様書 3章）。「席ごと」を入れたときだけ出す。data-seat は席の番号（0 があなた） -->
+          <div class="opt-row start-seats hidden" id="startSeats">
+            <label class="start-seat"><span>あなた</span><input type="number" class="num-input" data-seat="0" min="1000" max="1000000" step="1000" inputmode="numeric"></label>
+            <label class="start-seat"><span>下家</span><input type="number" class="num-input" data-seat="1" min="1000" max="1000000" step="1000" inputmode="numeric"></label>
+            <label class="start-seat"><span>対面</span><input type="number" class="num-input" data-seat="2" min="1000" max="1000000" step="1000" inputmode="numeric"></label>
+            <label class="start-seat"><span>上家</span><input type="number" class="num-input" data-seat="3" min="1000" max="1000000" step="1000" inputmode="numeric"></label>
           </div>
           <!-- 本場・ノーテン罰符・立直の供託の点（仕様書 3章）。data-rule は game.js の POINT_RULES のキー -->
           <div class="opt-row">
@@ -69,6 +77,8 @@
               <button type="button" data-v="off">なし</button>
             </div>
           </div>
+          <!-- このまとまりの設定を初期値へ戻す（仕様書 3章） -->
+          <button type="button" class="pill" id="ruleReset">初期値に戻す</button>
         </div>
       </div>
       <div class="fold" data-fold="look">

@@ -70,6 +70,11 @@
     for (const name in Mahjong.POINT_RULES) out[name] = Mahjong.cleanPoint(name, o[name]);
     return out;
   }
+  /** 席ごとの持ち点（仕様書 3章）: startEach（「席ごと」が入）と starts（4席分。無ければ共通の持ち点で埋める。使うのは startEach が入のときだけ）。 */
+  function cleanStarts(o) {
+    const base = Mahjong.cleanStart(o.start === undefined ? Mahjong.START_SCORE : o.start);
+    return { startEach: o.startEach === true, starts: [0, 1, 2, 3].map(s => (Array.isArray(o.starts) ? Mahjong.cleanStart(o.starts[s] === undefined ? base : o.starts[s]) : base)) };
+  }
   function loadSettings() {
     try {
       const o = JSON.parse(localStorage.getItem(STORE));
@@ -77,7 +82,7 @@
         const seats = [0, 1, 2, 3].map(s => cleanAssist(Array.isArray(o.assistSeats) ? o.assistSeats[s] : null));
         if (!Array.isArray(o.assistSeats) && o.assist === false) for (const [k] of ASSIST_GROUPS) seats[0][k] = false; // 前の版の「アシストを使う」が切
         return {
-          length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), doraStart: Mahjong.cleanDoraStart(o.doraStart), suukan: o.suukan !== false, suucha: o.suucha !== false,
+          length: Mahjong.cleanLength(o.length), start: Mahjong.cleanStart(o.start), ...cleanStarts(o), doraStart: Mahjong.cleanDoraStart(o.doraStart), suukan: o.suukan !== false, suucha: o.suucha !== false,
           ...pointRules(o), rig: Rig.normalize(o.rig), name: cleanName(o.name, ""), assistSeats: seats,
           cpu: Cpu.LEVELS.includes(o.cpu) || o.cpu === "mortal" ? o.cpu : "normal", openHands: o.openHands === true,
           sound: Sound.LEVELS.includes(o.sound) ? o.sound : "all", mortal: o.mortal === true, winFx: WIN_FX.includes(o.winFx) ? o.winFx : "gold",
@@ -85,7 +90,7 @@
         };
       }
     } catch (e) { /* 読めなければ既定 */ }
-    return { length: "south", start: Mahjong.START_SCORE, doraStart: 1, suukan: true, suucha: true, ...pointRules({}), rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy", rvHands: false };
+    return { length: "south", start: Mahjong.START_SCORE, ...cleanStarts({}), doraStart: 1, suukan: true, suucha: true, ...pointRules({}), rig: Rig.defaultConfig(), name: "", assistSeats: [0, 1, 2, 3].map(() => cleanAssist(null)), cpu: "normal", openHands: false, sound: "all", mortal: false, winFx: "gold", drill: "easy", rvHands: false };
   }
   function saveSettings() {
     try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* 保存できなくても続ける */ }
@@ -366,7 +371,6 @@
   let session = 0; // 対局の画面を出し直すたびに増やす（古い待ちを止める）
   let lastAsk = -1, sentAsk = -1; // 最後に見た問い・答えを送った問い
   let shownRound = -1, confirmedRound = -1, resultRound = -1; // 結果を出した局・「次へ」を押した局・いま結果を出している局
-  let wasTenpai = null; // 直前の packet で自分が聴牌だったか（null＝この局でまだ見ていない）。聴牌の知らせ（仕様書 6章 A7）
   let seenRound = -1; // 最後に届いた packet の局（局が変わったら補助ボタンと「迷った」の一覧を戻す）
   let finalShown = false;
   let uiMode = "normal"; // normal | riichi（立直で切る牌を選ぶ）| choose（鳴き方・槓する牌を選ぶ）
@@ -598,7 +602,7 @@
     pkt = p; v = p.view; ME = v.seat;
     // 局が変わった。つなぎ直しで局の始まりのできごとが飛んでも、補助ボタンと「迷った」の一覧を戻す（仕様書 6章⑫・6.11章）
     if (p.round !== seenRound) {
-      seenRound = p.round; wasTenpai = null;
+      seenRound = p.round;
       resetAuto();
       autoCheck(); // 前の局の結果を受け取らずに次の局へ進んだ（つなぎ直し）ときも、前の局の打牌を見てから空にする
       mark.pending = false; mark.last = null; mark.round = []; mark.listOpen = false; mark.checked = false; // 前の局の打牌には、もう印を付けない
@@ -612,12 +616,6 @@
       mlog.feed(p.events, v);
     }
     refreshAssist();
-    // 聴牌の知らせ（仕様書 6章 A7）: 手が聴牌でなかったのが聴牌になった瞬間に1回。立直で聴牌になるときは立直の帯があるので出さない。「手の状態」が入の席だけ
-    if (v.hand && v.phase !== "roundEnd" && v.phase !== "gameEnd") {
-      const tp = v.waits.length > 0;
-      if (wasTenpai === false && tp && myAssist().hand && !v.riichi[ME] && v.riichiPending !== ME) { bubble(ME, "聴牌", "tenpai"); Sound.se("tenpai"); }
-      wasTenpai = tp;
-    }
     let ended = false;
     for (const e of p.events) {
       if (e.t === "start") {
@@ -2200,7 +2198,7 @@
     stopTable();
     $("#openModal").classList.add("hidden"); // 前の対局の終局で開いたままの「手牌を開ける」の窓を、「もう一度」の対局へ持ち越さない
     mode = room ? "host" : "solo";
-    const game = { length: settings.length, start: settings.start, doraStart: settings.doraStart, suukan: settings.suukan, suucha: settings.suucha, ...pointRules(settings), rig: settings.rig };
+    const game = { length: settings.length, start: settings.start, starts: settings.startEach ? settings.starts.slice() : undefined, doraStart: settings.doraStart, suukan: settings.suukan, suucha: settings.suucha, ...pointRules(settings), rig: settings.rig };
     if (PARAMS.has("seed")) game.seed = +PARAMS.get("seed");
     const humans = [0];
     lastRated = null; // 前の対局の増減を、この対局の終局の板に出さない
@@ -2496,7 +2494,8 @@
   const POINT_LABEL = { honbaPts: "本場", notenPts: "罰符", kyotakuPts: "供託" }; // 畳んだ行の要約の名前
   function foldSums() {
     const rule = [], look = [];
-    if (settings.start !== Mahjong.START_SCORE) rule.push(`持ち点 ${settings.start.toLocaleString("ja-JP")}`);
+    if (settings.startEach) rule.push(`持ち点 ${settings.starts.map(v => v.toLocaleString("ja-JP")).join("・")}`); // 席ごと: あなた・下家・対面・上家の順
+    else if (settings.start !== Mahjong.START_SCORE) rule.push(`持ち点 ${settings.start.toLocaleString("ja-JP")}`);
     for (const el of document.querySelectorAll(".pt-input")) { // 本場・罰符・供託（初期値と違うときだけ。0 は「なし」）
       const name = el.dataset.rule, v = settings[name];
       if (v !== Mahjong.POINT_RULES[name].def) rule.push(`${POINT_LABEL[name]} ${v ? v.toLocaleString("ja-JP") : "なし"}`);
@@ -2559,6 +2558,10 @@
     $("#guestBox").classList.toggle("hidden", !asGuest);
     for (const b of document.querySelectorAll("#lengthSeg button")) b.classList.toggle("on", b.dataset.v === settings.length);
     if (document.activeElement !== $("#startInput")) $("#startInput").value = settings.start; // 打っている途中は書き換えない
+    $("#startEach").checked = settings.startEach;
+    $("#startInput").classList.toggle("hidden", settings.startEach); // 席ごとのときは共通の欄を隠し、4席の欄を出す
+    $("#startSeats").classList.toggle("hidden", !settings.startEach);
+    for (const el of document.querySelectorAll("#startSeats input")) if (document.activeElement !== el) el.value = settings.starts[+el.dataset.seat];
     for (const el of document.querySelectorAll(".pt-input")) if (document.activeElement !== el) el.value = settings[el.dataset.rule];
     for (const b of document.querySelectorAll("#doraSeg button")) b.classList.toggle("on", +b.dataset.v === settings.doraStart);
     for (const b of document.querySelectorAll("#suukanSeg button")) b.classList.toggle("on", (b.dataset.v === "on") === settings.suukan);
@@ -2660,6 +2663,20 @@
     e.target.value = settings.start;
     saveSettings(); drawFolds(); // 畳んだ行の要約の持ち点を合わせる
   });
+  // 席ごとの持ち点（仕様書 3章。本人決定 2026-12-18）。入れたときは、共通の持ち点で4席を埋め直す（前に席ごとに決めた値が残っていても、いまの共通の値から始める）
+  $("#startEach").addEventListener("change", e => {
+    settings.startEach = e.target.checked;
+    if (settings.startEach) settings.starts = [0, 1, 2, 3].map(() => settings.start);
+    saveSettings(); drawHome();
+  });
+  for (const el of document.querySelectorAll("#startSeats input")) {
+    el.addEventListener("change", () => {
+      const s = +el.dataset.seat;
+      settings.starts[s] = Mahjong.cleanStart(el.value === "" ? settings.starts[s] : el.value);
+      el.value = settings.starts[s];
+      saveSettings(); drawFolds();
+    });
+  }
   // 本場・ノーテン罰符・立直の供託の点（仕様書 3章）。持ち点と同じく、決めたときに刻みへそろえて欄にも書き戻す（空にしたら前の値のまま）
   for (const el of document.querySelectorAll(".pt-input")) {
     el.addEventListener("change", () => {
@@ -2693,6 +2710,12 @@
     const b = e.target.closest("button");
     if (!b) return;
     settings.suucha = b.dataset.v === "on";
+    saveSettings(); drawHome();
+  });
+  // ルールのまとまりを初期値へ戻す（本人の注文 2026-12-18。仕様書 3章）。持ち点（席ごとも）・本場・罰符・供託・ドラ表示・四槓散了・四家立直。対局の長さは畳む行の外なので戻さない
+  $("#ruleReset").addEventListener("click", () => {
+    if (!confirm("ルール（持ち点・本場・罰符・供託・ドラ表示・四槓散了・四家立直）を初期値に戻します。")) return;
+    Object.assign(settings, { start: Mahjong.START_SCORE, ...cleanStarts({}), doraStart: 1, suukan: true, suucha: true, ...pointRules({}) });
     saveSettings(); drawHome();
   });
   // 手牌を開ける（仕様書 6.7章）。はじめの画面と、対局中の右上のボタン（部屋主・1人用だけ）。対局中に変えたらすぐ効く
