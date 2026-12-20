@@ -16,6 +16,7 @@
  *     defense: 牌の種類ごとの守りの目安 [34]（3 現物・2 スジ・1 壁・0 なし。立直している他家がいなければ null）,
  *   }
  *   Assist.evInput(view) → 期待値の計算（mj_engine.js の evaluateDiscards）に渡す {input, exclude}。切る番でなければ null。
+ *   Assist.callEvInputs(view) → 鳴く・鳴かないの期待値の比較（仕様書 6章⑱）に渡す入力。形は関数のコメント。
  *   Assist.tenpaiAfter(view, id, riichi) → id を切ったあとの待ち（立直して切るときは riichi = true）。聴牌でなければ null。
  *   Assist.callInfo(view) → 鳴きの問い（view.options.kind === "call"）のとき
  *     {loseRiichi, pon: [{own, advances, noYaku, exact, yaku}], chi: [...], kan: {...} | null}
@@ -420,31 +421,96 @@
     if (!o || o.kind !== "turn" || view.riichi[view.seat]) return null;
     const seat = view.seat, ids = ownIds(view), ms = view.melds[seat];
     if (ids.length % 3 !== 2 || MJ.shanten(countsOf(ids), ms.length) < 0) return null;
-    // 万能牌が手か河に見えているときは出さない（mj_engine.js は万能牌を数えられない。仕様書 4章）
+    const seen = evSeen(view, ids);
+    if (!seen) return null;
+    const can = new Set(o.discards.map(kindOf));
+    return {
+      input: Object.assign(evBase(view, seen), {
+        hand: ids.map(evSpec), melds: ms.map(evMeld),
+        draws: Math.floor(view.liveLeft / 4), haiteiLast: view.liveLeft > 0 && view.liveLeft % 4 === 0,
+      }),
+      exclude: [...new Set(ids.map(kindOf))].filter(k => !can.has(k)),
+    };
+  }
+  const evSpec = id => MJ.tileString(kindOf(id), isRed(id));
+  const evMeld = m => ({
+    type: m.type === "kakan" ? "minkan" : m.type, tile: Math.min(...m.tiles.map(kindOf)),
+    aka: m.tiles.filter(isRed).length, tiles: m.tiles.map(evSpec),
+  });
+  /**
+   * 期待値の入力の見えている牌 {vis, visAka}（全員の副露・捨て牌（鳴かれた牌は副露の側で数える）・ドラ表示牌。自分の手牌 ids は入れない）。
+   * 万能牌が手か河に見えている・同じ牌が5枚以上見えている（牌操作の写しがある）ときは null（mj_engine.js は万能牌と1種類5枚以上を数えられない。仕様書 4章）。
+   */
+  function evSeen(view, ids) {
     if (ids.some(MJ.isWild) || view.rivers.some(rv => rv.some(e => MJ.isWild(e.id)))) return null;
-    const spec = id => MJ.tileString(kindOf(id), isRed(id));
     const vis = new Array(34).fill(0), visAka = [0, 0, 0];
     const add = id => { vis[kindOf(id)]++; if (isRed(id)) visAka[(kindOf(id) / 9) | 0]++; };
     for (const msx of view.melds) for (const m of msx) m.tiles.forEach(add);
     for (const rv of view.rivers) for (const e of rv) if (!e.called) add(e.id);
     view.doraInd.forEach(add);
-    // 同じ牌が5枚以上見えている（牌操作の写しがある）ときは出さない（mj_engine.js は1種類4枚までしか数えられない）
     const all = countsOf(ids);
     for (let k = 0; k < 34; k++) if (all[k] + vis[k] > 4) return null;
-    const can = new Set(o.discards.map(kindOf));
+    return { vis, visAka };
+  }
+  function evBase(view, seen) {
+    const seat = view.seat;
     return {
-      input: {
-        hand: ids.map(spec),
-        melds: ms.map(m => ({
-          type: m.type === "kakan" ? "minkan" : m.type, tile: Math.min(...m.tiles.map(kindOf)),
-          aka: m.tiles.filter(isRed).length, tiles: m.tiles.map(spec),
-        })),
-        vis, visAka, dora: view.doraInd.map(kindOf),
-        bakaze: 27 + view.bakaze, jikaze: 27 + (seat - view.oya + 4) % 4, oya: seat === view.oya,
-        draws: Math.floor(view.liveLeft / 4), haiteiLast: view.liveLeft > 0 && view.liveLeft % 4 === 0,
-      },
-      exclude: [...new Set(ids.map(kindOf))].filter(k => !can.has(k)),
+      vis: seen.vis, visAka: seen.visAka, dora: view.doraInd.map(kindOf),
+      bakaze: 27 + view.bakaze, jikaze: 27 + (seat - view.oya + 4) % 4, oya: seat === view.oya,
     };
+  }
+
+  /**
+   * 鳴く・鳴かないの期待値の比較（仕様書 6章⑱）に渡す入力。ポン・チーを聞かれていて、ロンできない・立直していないときだけ（ほかは null）。
+   * → {pass: {input, exclude, key, shanten}, calls: [{type: "pon"|"chi", own, input, exclude, shanten}]}
+   *   pass（鳴かない）: 手に聞かれている牌を足した14枚型の手で、その牌を切る候補の値＝いまの13枚の手の値（その牌は山に無いので、手に入れて切っても山の数え方は変わらない）。
+   *     key はその候補の Assist.evKey。ツモの回数は、切った人の次の席から順にツモって自分の番が何回来るか。
+   *   calls（鳴く）: 鳴いたあとの手で、喰い替えでない牌のうちいちばん良い切り方。ツモの回数は、自分が切ったあと（evInput と同じ数え方）。
+   *   shanten は、鳴かないならいまの13枚の手、鳴くなら鳴いたあと14枚型の手（いちばん良く切ったあと）のシャンテン数（遠すぎる手を計算しない目安に使う）。
+   * カン（大明槓）は出さない（嶺上牌を引く・カンドラが増える分をこの計算で表せないため）。
+   */
+  function callEvInputs(view) {
+    const o = view && view.options;
+    if (!o || o.kind !== "call" || o.ron || view.riichi[view.seat] || !(o.pon.length || o.chi.length)) return null;
+    const seat = view.seat, ids = view.hand.slice(), ms = view.melds[seat];
+    if (ids.length % 3 !== 1) return null;
+    const seen = evSeen(view, ids);
+    if (!seen) return null;
+    const k = kindOf(o.tile), red = isRed(o.tile), left = view.liveLeft;
+    const minus = (vis, visAka) => { vis[k]--; if (red) visAka[(k / 9) | 0]--; }; // 聞かれている牌を河から手（か副露）へ移す
+    // 鳴かない: 聞かれている牌を手に入れ、その牌だけを切る候補にする
+    const pv = seen.vis.slice(), pa = seen.visAka.slice();
+    minus(pv, pa);
+    const d = (seat - o.from + 4) % 4;
+    const hand14 = ids.concat([o.tile]);
+    const pass = {
+      input: Object.assign(evBase(view, { vis: pv, visAka: pa }), {
+        hand: hand14.map(evSpec), melds: ms.map(evMeld),
+        draws: left >= d ? Math.floor((left - d) / 4) + 1 : 0, haiteiLast: left >= d && (left - d) % 4 === 0,
+      }),
+      exclude: [...new Set(ids.map(kindOf))].filter(x => x !== k),
+      key: evKey(k, red), shanten: MJ.shanten(countsOf(ids), ms.length),
+    };
+    // 鳴く: 鳴いた3枚は副露として見えている牌に入る（聞かれている牌は河で数え済み）
+    const one = (type, own) => {
+      const vis = seen.vis.slice(), visAka = seen.visAka.slice();
+      for (const t of own) { vis[kindOf(t)]++; if (isRed(t)) visAka[(kindOf(t) / 9) | 0]++; }
+      const rest = ids.slice();
+      for (const t of own) rest.splice(rest.indexOf(t), 1);
+      const tiles = own.concat([o.tile]);
+      const meld = { type, tile: Math.min(...tiles.map(kindOf)), aka: tiles.filter(isRed).length, tiles: tiles.map(evSpec) };
+      const ban = kuikaeKinds(type, k, own.map(kindOf));
+      return {
+        type, own: own.slice(),
+        input: Object.assign(evBase(view, { vis, visAka }), {
+          hand: rest.map(evSpec), melds: ms.map(evMeld).concat([meld]),
+          draws: Math.floor(left / 4), haiteiLast: left > 0 && left % 4 === 0,
+        }),
+        exclude: [...new Set(rest.map(kindOf))].filter(x => ban.includes(x)),
+        shanten: MJ.shanten(countsOf(rest), ms.length + 1),
+      };
+    };
+    return { pass, calls: o.pon.map(own => one("pon", own)).concat(o.chi.map(own => one("chi", own))) };
   }
   /** 打牌の候補の鍵（種類と赤かどうか）。期待値の結果（index・red）と手牌の id を突き合わせるのに使う。 */
   const evKey = (k, red) => k * 2 + (red ? 1 : 0);
@@ -731,5 +797,5 @@
     return rows;
   }
 
-  return { analyze, handState, formShanten, FORMS, tenpaiAfter, tenpaiByDraw, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, evKey, yakuInfo, YAKU, CHANCE };
+  return { analyze, handState, formShanten, FORMS, tenpaiAfter, tenpaiByDraw, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, callEvInputs, evKey, yakuInfo, YAKU, CHANCE };
 });

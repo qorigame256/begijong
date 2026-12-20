@@ -349,6 +349,9 @@ button { font-family: inherit; color: inherit; }
   padding: calc(var(--u) * 0.35) calc(var(--u) * 0.6) calc(var(--u) * 0.35) calc(var(--u) * 1.2); border-radius: 99px;
   background: rgba(8, 20, 18, .85); border: 1px solid rgba(216, 181, 106, .55);
 }
+/* 鳴く・鳴かないの期待値（仕様書 6章⑱）。札は帯の期待値と同じ .a-ev を横に並べる（期待値の高いほうが .top の光） */
+.call-ev { display: flex; align-items: center; gap: calc(var(--u) * 0.6); }
+.call-ev .a-lab { margin-right: calc(var(--u) * 0.6); }
 .abtn.adv::after {
   content: ""; position: absolute; right: calc(var(--u) * 0.7); top: calc(var(--u) * 0.7); width: calc(var(--u) * 0.9); height: calc(var(--u) * 0.9);
   border-radius: 50%; background: #ffe9a8; box-shadow: 0 0 calc(var(--u) * 1) #ffd76a;

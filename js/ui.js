@@ -902,11 +902,23 @@
   // ---------- 期待値（裏の Worker で計算する。仕様書 6章⑬） ----------
   /** いまの問いの期待値を頼む（同じ問いで頼み済みなら何もしない）。切る牌のヒントが切・切る番でない・手が遠いときは出さない。 */
   function requestEv() {
-    if (!(myAssist().cut && asst && asst.turn && canInput() && v.options.kind === "turn" && asst.shanten <= EV_MAX_SHANTEN)) return stopEv();
+    // 鳴きの問い（仕様書 6章⑱）は、見送りを自動で答える問い（asking() が false）では計算しない
+    const callAsk = myAssist().cut && v.options && v.options.kind === "call" && asking();
+    if (!(callAsk || (myAssist().cut && asst && asst.turn && canInput() && v.options.kind === "turn" && asst.shanten <= EV_MAX_SHANTEN))) return stopEv();
     if (ev && ev.ask === pkt.ask && ev.session === session) return;
     ev = null;
-    let inp = null;
-    try { inp = Assist.evInput(v); } catch (e) { console.error(e); }
+    let inp = null, call = null;
+    if (callAsk) {
+      let x = null;
+      try { x = Assist.callEvInputs(v); } catch (e) { console.error(e); }
+      // 遠い手は計算しない（鳴かない手が遠ければ比べない。鳴き方ごとに、鳴いたあとの手が遠ければその鳴き方を外す）
+      const calls = x && x.pass.shanten <= EV_MAX_SHANTEN ? x.calls.filter(c => c.shanten <= EV_MAX_SHANTEN) : [];
+      if (!calls.length) return;
+      call = { pass: x.pass, calls };
+      inp = { jobs: [x.pass].concat(calls).map(j => ({ input: j.input, exclude: j.exclude })) };
+    } else {
+      try { inp = Assist.evInput(v); } catch (e) { console.error(e); }
+    }
     if (!inp || typeof Worker === "undefined") return;
     // 前の計算が終わっていなければ止める（Worker は計算の途中で別の頼みを受けられないので、作り直す）
     if (evWorker && evBusy) { evWorker.terminate(); evWorker = null; }
@@ -915,9 +927,9 @@
       evWorker.onmessage = e => evDone(e.data);
       evWorker.onerror = () => { evBusy = false; evWorker = null; evDone(null); };
     }
-    ev = { id: ++evSeq, ask: pkt.ask, session, done: false, map: null, top: null };
+    ev = { id: ++evSeq, ask: pkt.ask, session, done: false, map: null, top: null, call, rows: null };
     evBusy = true;
-    evWorker.postMessage({ id: ev.id, input: inp.input, exclude: inp.exclude });
+    evWorker.postMessage(call ? { id: ev.id, jobs: inp.jobs } : { id: ev.id, input: inp.input, exclude: inp.exclude });
   }
   /** 期待値を出さない（切る牌のヒントを切にした・切る番が終わった・対局を閉じた）。計算中なら Worker ごと止める（仕様書 6章⑬「切にすると計算もしない」）。 */
   function stopEv() {
@@ -929,13 +941,48 @@
     if (d) evBusy = false;
     if (!ev || ev.done || (d && d.id !== ev.id)) return;
     ev.done = true;
-    if (d && d.ok && !d.tooMany) {
+    if (ev.call) {
+      if (d && d.ok) ev.rows = callEvRows(ev.call, d.results);
+    } else if (d && d.ok && !d.tooMany) {
       ev.map = new Map();
       for (const c of d.candidates) if (c.ev !== null) ev.map.set(Assist.evKey(c.index, c.red), c);
       const best = Math.max(0, ...[...ev.map.values()].map(c => c.ev));
       if (best > 0) ev.top = new Set([...ev.map].filter(([, c]) => c.ev >= best - 1e-6).map(([k]) => k));
     }
     if (port && v && v.hand) render();
+  }
+  /**
+   * 鳴く・鳴かないの比較（仕様書 6章⑱）の行 [{type: "pass"|"pon"|"chi", win, ev, top}]。results は Worker の答え（pass、calls の順）。
+   * 鳴かないは聞かれている牌を切る候補の値、鳴くは鳴き方と切る牌のうち期待値がいちばん高いもの（同じ種類の鳴き方は1行にまとめる）。
+   * 計算を打ち切った（tooMany）鳴き方は行に入れない。鳴かないを計算できなければ比べられないので null。期待値のいちばん高い行（同じ値は全部）が top。
+   */
+  function callEvRows(call, results) {
+    const pass = results[0] && !results[0].tooMany && results[0].candidates.find(c => Assist.evKey(c.index, c.red) === call.pass.key);
+    if (!pass || pass.ev === null) return null;
+    const rows = [{ type: "pass", win: pass.win, ev: pass.ev }];
+    call.calls.forEach((c, i) => {
+      const r = results[i + 1];
+      if (!r || r.tooMany) return;
+      for (const x of r.candidates) {
+        if (x.ev === null) continue;
+        const row = rows.find(y => y.type === c.type);
+        if (!row) rows.push({ type: c.type, win: x.win, ev: x.ev });
+        else if (x.ev > row.ev) Object.assign(row, { win: x.win, ev: x.ev });
+      }
+    });
+    if (rows.length < 2) return null;
+    const best = Math.max(...rows.map(r => Math.round(r.ev)));
+    for (const r of rows) r.top = Math.round(r.ev) === best;
+    return rows;
+  }
+  /** 鳴きの知らせの欄に出す、鳴く・鳴かないの比較（仕様書 6章⑱）。切る牌のヒントが切・比べられない問いなら空。 */
+  function callEvHtml() {
+    if (!myAssist().cut || !ev || !ev.call || ev.ask !== pkt.ask) return "";
+    if (!ev.done) return '<div class="call-ev"><span class="a-ev wait">期待値 計算中</span></div>';
+    if (!ev.rows) return "";
+    const name = { pass: "鳴かない", pon: "ポン", chi: "チー" };
+    return `<div class="call-ev">${ev.rows.map(r => `<span class="a-ev ${r.top ? "top" : ""}"><span class="a-lab">${name[r.type]}</span>` +
+      `和了率 <b>${(r.win * 100).toFixed(1)}</b>%　期待値 <b>${Math.round(r.ev)}</b>点</span>`).join("")}</div>`;
   }
   /** 帯に出す、触れている切る牌 d の期待値。 */
   function evHtml(d) {
@@ -1055,9 +1102,11 @@
     if (k === null) return;
     for (const el of board.querySelectorAll(`.seat .tile[data-k="${k}"], .center .tile[data-k="${k}"]`)) el.classList.add("same");
   }
-  /** 鳴きの前の知らせ（立直できなくなる・役が無くなる・鳴いたあと狙える役）。 */
+  /** 鳴きの前の知らせ（立直できなくなる・役が無くなる・鳴いたあと狙える役＝守りと鳴き。鳴く・鳴かないの期待値＝切る牌のヒント）。 */
   function callNoteHtml() {
-    if (!callAsst || !asking() || v.options.kind !== "call") return "";
+    if (!asking() || v.options.kind !== "call") return "";
+    const evRow = callEvHtml();
+    if (!callAsst) return evRow ? `<div class="call-note">${evRow}</div>` : "";
     const lines = [];
     if (callAsst.loseRiichi) lines.push(["soft", "鳴くとリーチできなくなります"]);
     const types = [["ポン", callAsst.pon], ["チー", callAsst.chi], ["カン", callAsst.kan ? [callAsst.kan] : []]].filter(x => x[1].length);
@@ -1075,7 +1124,7 @@
         return `<span class="a-yaku ${y.sure ? "sure" : ""}" title="${info ? esc(info[1]) : ""}">${esc(y.label)}</span>`;
       }).join("")}</div>` : "";
     }).join("");
-    return lines.length || rows ? `<div class="call-note">${lines.map(l => `<span class="${l[0]}">${l[1]}</span>`).join("")}${rows}</div>` : "";
+    return lines.length || rows || evRow ? `<div class="call-note">${lines.map(l => `<span class="${l[0]}">${l[1]}</span>`).join("")}${rows}${evRow}</div>` : "";
   }
 
   function actionsHtml() {
