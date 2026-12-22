@@ -720,13 +720,14 @@
       for (const k of Object.keys(this)) if (!SNAP_SKIP.has(k)) own[k] = this[k];
       for (const k of RIG_SNAP) rig[k] = this.rig[k];
       // 1回の structuredClone で写す（rig.pool と r.pool は同じ配列。別々に写すと、戻したあとで別の袋になる）
-      return { data: structuredClone({ own, rig }), events: this.events.length, rng: this.rng.state() };
+      return { data: structuredClone({ own, rig }), events: this.events.length, rng: this.rng.state(), rigConfig: this.rig.config };
     }
     /** snapshot の時点へ戻す。 */
     restore(snap) {
       const d = structuredClone(snap.data); // 同じ写しから何回戻しても、写しの中身が変わらないように
       Object.assign(this, d.own);
       Object.assign(this.rig, d.rig);
+      this.rig.afterRestore(snap.rigConfig);
       this.events.length = snap.events;
       this.rng.state(snap.rng);
     }

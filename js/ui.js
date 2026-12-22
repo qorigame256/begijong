@@ -390,9 +390,10 @@
   let focusUke = null; // シャンテン戻しの牌に触れている間、聴牌に戻ったときの待ちを出している「進む牌」の種類（仕様書 6章 A2。触れる牌が変わったら外す）
   const ukeMemo = new Map(); // その待ちの計算結果（"切る牌の id:引く牌の種類" ごと。packet が変わったら捨てる）
   const riichiMemo = new Map(); // 立直して切ったときの待ち（切る牌の id ごと。packet が変わったら捨てる）
+  let undoneAsk = -1; // 一手戻して出し直された問いの番号。補助ボタンで自動で答えない（答えると、選び直す前にまた進む。仕様書 6.15章）
   const auto = { win: true, tsumogiri: false, noCall: false }; // 補助ボタン。局が始まるたびに戻す（resetAuto。自動和了は入、ほかは切）
   /** 補助ボタンを局の始まりの状態へ戻す（自動和了だけ入。本人決定 2026-12-01。仕様書 6章⑫） */
-  function resetAuto() { auto.win = true; auto.tsumogiri = auto.noCall = false; }
+  function resetAuto() { auto.win = true; auto.tsumogiri = auto.noCall = false; undoneAsk = -1; }
   const DEF_CLS = ["", "kabe", "suji", "gen"], DEF_LABEL = ["", "壁", "スジ", "現物"]; // 手牌の下の守りの印（Assist.DEF の値ごと）
   const UKE_TILES_MAX = 24; // 帯の「進む牌」に牌を並べる上限の枚数。25枚以上は枚数だけ（仕様書 6章）
   // 期待値（仕様書 6章⑬）。自分が切る番ごとに、裏の Worker（ev-worker.js）で計算する
@@ -614,7 +615,7 @@
       drawAux();
     }
     if (p.retry) sentAsk = -1;
-    if (p.undone !== null && p.undone !== undefined) { sentAsk = -1; dropUndone(p.undone); } // 一手戻した（仕様書 6.15章）
+    if (p.undone !== null && p.undone !== undefined) { sentAsk = -1; undoneAsk = p.ask; dropUndone(p.undone); } // 一手戻した（仕様書 6.15章）
     if (p.ask !== lastAsk || !v.options) { lastAsk = p.ask; uiMode = "normal"; selected = null; choices = []; }
     if (mortalOk) {
       if (!mlog || mlog.seat !== v.seat) mlog = new Mortal.Log(v.seat);
@@ -915,7 +916,7 @@
       const calls = x && x.pass.shanten <= EV_MAX_SHANTEN ? x.calls.filter(c => c.shanten <= EV_MAX_SHANTEN) : [];
       if (!calls.length) return;
       call = { pass: x.pass, calls };
-      inp = { jobs: [x.pass].concat(calls).map(j => ({ input: j.input, exclude: j.exclude })) };
+      inp = { jobs: [x.pass].concat(calls) };
     } else {
       try { inp = Assist.evInput(v); } catch (e) { console.error(e); }
     }
@@ -1285,9 +1286,9 @@
     }
     if (changed) saveMark();
   }
-  /** いまの問いに補助ボタンの設定で自動で答えるなら {action, wait}。答えないなら null。 */
+  /** いまの問いに補助ボタンの設定で自動で答えるなら {action, wait}。答えないなら null（一手戻した問いは、本人が選び直すので答えない）。 */
   function autoChoice() {
-    if (!canInput()) return null;
+    if (!canInput() || pkt.ask === undoneAsk) return null;
     const o = v.options, ax = myAssist().aux; // 補助ボタンが切の席は、立直後のツモ切りだけ
     let action = null, wait = 450;
     if (o.kind === "turn") {
@@ -1481,7 +1482,14 @@
   $("#aux").addEventListener("click", e => {
     const b = e.target.closest("[data-auto]");
     if (!b) return;
-    auto[b.dataset.auto] = !auto[b.dataset.auto];
+    const k = b.dataset.auto;
+    auto[k] = !auto[k];
+    if (auto[k] && pkt && pkt.ask === undoneAsk) {
+      // 一手戻した問いを見ている間に入れた補助ボタンは、その問いから効かせる（前から入っていたボタンでは答えない）
+      undoneAsk = -1;
+      const c = autoChoice(), kinds = { win: ["tsumo", "ron"], tsumogiri: ["discard"], noCall: ["pass"] };
+      if (!c || !kinds[k].includes(c.action.type)) undoneAsk = pkt.ask;
+    }
     drawAux();
     if (port && v) render(); // 盤面の問い（ツモ・ロン・鳴きのボタン）は asking() で出し分けているので描き直す（自動和了を切にしたらツモのボタンを出す）
     autoAct();

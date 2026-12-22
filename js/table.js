@@ -102,6 +102,8 @@
       this.waker = null;
       this.undos = []; // 一手戻す先（仕様書 6.15章）。この局の、人が自分で答える直前の状態 {g, ask, ...}。局が変わったら空にする
       this.undone = [null, null, null, null]; // 次に配る packet の undone
+      this.undoSeq = 0; // 一手戻した回数（Mortal の答えを待つ間に戻したかを見分ける）
+      this.dropWait = null; // Mortal の答えを待つのをやめさせる（_cpuAnswer）
     }
 
     start() {
@@ -124,7 +126,7 @@
     }
     /** CPU の席 s の行動。Mortal の席は Mortal に聞く（待つので、呼び手は待ったあとに状態を見直す）。 */
     async _cpuDecide(s, o, extra) {
-      const g = this.g, mo = this.mortal;
+      const g = this.g, mo = this.mortal, seq = this.undoSeq;
       if (mo) {
         const view = g.view(s);
         mo.logs[s].feed(g.events.slice(mo.fed[s]), view);
@@ -132,16 +134,25 @@
         this.mortalStats.asked++;
         try {
           const a = await mo.M.decide(mo.client, mo.logs[s], view, o, extra);
+          if (seq !== this.undoSeq) return undefined;
           if (a) return a;
           // 理由ごとに 20 件まで残す（全体で 20 件にすると、許している「記録なし」で埋まり、あとの想定外の理由を tools/mortal-check.js が見落とす）
           const miss = mo.M.lastMiss, why = miss ? miss.why : "?";
           if (this.mortalStats.misses.filter(m => (m ? m.why : "?") === why).length < 20) this.mortalStats.misses.push(miss);
         } catch (e) {
+          if (seq !== this.undoSeq) return undefined;
           if (this.mortalStats.errors.length < 20) this.mortalStats.errors.push(String(e && e.message || e).slice(0, 300));
         }
         this.mortalStats.fallback++;
       }
       return Cpu.decide(g.view(s), o, extra);
+    }
+    /** _cpuDecide の答えを待つ。待つ間に一手戻したら、取り消した問いの答えを待たずに undefined で返る（仕様書 6.15章）。 */
+    _cpuAnswer(s, o, extra) {
+      return new Promise((res, rej) => {
+        this.dropWait = () => res(undefined);
+        this._cpuDecide(s, o, extra).then(res, rej);
+      });
     }
     _held() { return this.hold !== null && this.hold === this.g.pending; }
     /**
@@ -271,6 +282,8 @@
       for (let s = 0; s < 4; s++) { this.evSent[s] = g.events.length; this.undone[s] = this.human[s] ? u.ask : null; }
       this.dirty = true;
       this._push();
+      this.undoSeq++;
+      if (this.dropWait) this.dropWait();
       this._wake();
       return true;
     }
@@ -377,8 +390,13 @@
           if (this.mortal && cpus.length) {
             // Mortal に聞く間に、人の答え・切断・対局の止めで状態が変わることがある。待ったあと、問いが同じ席の分だけ答える
             const acts = {};
-            for (const s of cpus) acts[s] = await this._cpuDecide(s, pend[s], extra);
-            if (my !== this.token) return;
+            let undone = false;
+            for (const s of cpus) {
+              acts[s] = await this._cpuAnswer(s, pend[s], extra);
+              if (my !== this.token) return;
+              if (acts[s] === undefined) { undone = true; break; }
+            }
+            if (undone) continue; // 一手戻した
             // 待つ間に「放銃しにくく」（guard）が入った席からのロンは、いまの設定で決め直す（仕様書 6.10章。Mortal の答えより優先）
             const now = this._cpuExtra();
             for (const s of cpus) {
@@ -407,8 +425,9 @@
         }
         let a;
         if (!human && this.mortal) {
-          a = await this._cpuDecide(s, o, this._cpuExtra());
+          a = await this._cpuAnswer(s, o, this._cpuExtra());
           if (my !== this.token) return;
+          if (a === undefined) continue; // 一手戻した
           if (g.pending[s] !== o || s in g.responses || this._isHuman(s)) continue; // 待つ間に問いが変わった
         } else a = human ? { type: "discard", id: o.discards[0] } : Cpu.decide(g.view(s), o, this._cpuExtra());
         g.act(s, a);

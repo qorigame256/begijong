@@ -143,12 +143,26 @@
     /** 対局の途中で設定を替える。運・テーマ・守り・ツモの予約は次のツモから、配牌の指定は次の局から効く。 */
     setConfig(config) {
       this.config = normalize(config);
-      // 色を名指ししたら、その局のうちに切り替える（おまかせは配牌のときに決めた色のまま）
+      this._applySuits();
+      if (this.pool) this._reserveQueues(this.pool);
+    }
+    /** 色を名指ししたら、その局のうちに切り替える（おまかせは配牌のときに決めた色のまま）。 */
+    _applySuits() {
       for (let s = 0; s < 4; s++) {
         const suit = this.config.seats[s].suit;
         if (suit !== "auto") this.round[s].suit = "mps".indexOf(suit);
       }
-      if (this.pool) this._reserveQueues(this.pool);
+    }
+    /**
+     * 一手戻した（game.js の restore が、局ごとの状態を戻したあとに呼ぶ）。old: 戻す先の時点の設定。
+     * 設定は戻さないので、あとから変えた色とツモの予約を、戻した状態に当て直す。
+     * 予約が同じなら取り置きを作り直さない（作り直すと別の牌を取り置いて、戻したあとに同じ牌が来なくなることがある）。
+     */
+    afterRestore(old) {
+      if (old === this.config) return;
+      this._applySuits();
+      const key = c => JSON.stringify([c.enabled, c.seats.map(x => x.draws)]);
+      if (this.pool && key(old) !== key(this.config)) this._reserveQueues(this.pool);
     }
     /**
      * ツモの予約の牌を袋の中から決めて取り置きする（袋に無い牌の予約は、順番が来たときに写しを渡す）。

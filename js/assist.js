@@ -462,8 +462,9 @@
 
   /**
    * 鳴く・鳴かないの期待値の比較（仕様書 6章⑱）に渡す入力。ポン・チーを聞かれていて、ロンできない・立直していないときだけ（ほかは null）。
-   * → {pass: {input, exclude, key, shanten}, calls: [{type: "pon"|"chi", own, input, exclude, shanten}]}
+   * → {pass: {input, exclude, key, shanten, noRiichi}, calls: [{type: "pon"|"chi", own, input, exclude, shanten}]}
    *   pass（鳴かない）: 手に聞かれている牌を足した14枚型の手で、その牌を切る候補の値＝いまの13枚の手の値（その牌は山に無いので、手に入れて切っても山の数え方は変わらない）。
+   *     noRiichi: その牌を切って立直した値は使わない（実際には切らないので、見送った直後には立直できない。立直は次の自分のツモから）。
    *     key はその候補の Assist.evKey。ツモの回数は、切った人の次の席から順にツモって自分の番が何回来るか。
    *   calls（鳴く）: 鳴いたあとの手で、喰い替えでない牌のうちいちばん良い切り方。ツモの回数は、自分が切ったあと（evInput と同じ数え方）。
    *   shanten は、鳴かないならいまの13枚の手、鳴くなら鳴いたあと14枚型の手（いちばん良く切ったあと）のシャンテン数（遠すぎる手を計算しない目安に使う）。
@@ -489,7 +490,7 @@
         draws: left >= d ? Math.floor((left - d) / 4) + 1 : 0, haiteiLast: left >= d && (left - d) % 4 === 0,
       }),
       exclude: [...new Set(ids.map(kindOf))].filter(x => x !== k),
-      key: evKey(k, red), shanten: MJ.shanten(countsOf(ids), ms.length),
+      key: evKey(k, red), shanten: MJ.shanten(countsOf(ids), ms.length), noRiichi: true,
     };
     // 鳴く: 鳴いた3枚は副露として見えている牌に入る（聞かれている牌は河で数え済み）
     const one = (type, own) => {
