@@ -295,9 +295,9 @@ button { font-family: inherit; color: inherit; }
 .a-pill.bad { font-size: calc(var(--u) * 1.5); background: rgba(120, 20, 20, .85); border-color: rgba(255, 150, 150, .6); }
 .a-pill.pp { font-size: calc(var(--u) * 1.5); font-weight: 700; }
 .a-pill.pp i { font-style: normal; font-weight: 400; font-size: .85em; opacity: .85; }
-.a-pill.pp.push { background: rgba(90, 70, 20, .9); color: var(--gold2); }
-.a-pill.pp.watch { color: #e9e3c8; }
-.a-pill.pp.fold { background: rgba(20, 60, 100, .88); border-color: rgba(150, 200, 255, .6); color: #d7ebff; }
+.a-pill.pp-push { background: rgba(90, 70, 20, .9); color: var(--gold2); }
+.a-pill.pp-watch { color: #e9e3c8; }
+.a-pill.pp-fold { background: rgba(20, 60, 100, .88); border-color: rgba(150, 200, 255, .6); color: #d7ebff; }
 .a-yaku { font-size: calc(var(--u) * 1.45); padding: calc(var(--u) * 0.2) calc(var(--u) * 0.8); border-style: dashed; }
 .a-yaku.sure { border-style: solid; background: rgba(90, 70, 20, .82); color: var(--gold2); }
 .a-lab { font-size: calc(var(--u) * 1.4); color: #a9b8b2; }
@@ -541,9 +541,11 @@ button { font-family: inherit; color: inherit; }
 .res-title .how { font-family: var(--serif); font-weight: 900; font-size: 34px; letter-spacing: .12em; color: #ffd9a0; text-shadow: 0 0 14px rgba(255, 120, 60, .7); }
 .res-title .who { font-size: 17px; color: #e9dfc4; }
 .res-title .from { font-size: 13px; color: #a9b8b2; }
-.res-hand { display: flex; align-items: flex-end; flex-wrap: wrap; gap: calc(var(--u) * 1.4); margin-bottom: 12px; }
+/* 1段に収まらない手は ui.js の fitHands が --fit で牌を縮める */
+.res-hand { display: flex; align-items: flex-end; gap: calc(var(--u) * 1.4); margin-bottom: 12px; }
+.res-hand > * { flex: none; }
 .res-hand .grp { display: flex; align-items: flex-end; }
-.res-hand .tile { --w: 4.3; }
+.res-hand .tile { --w: calc(4.3 * var(--fit, 1)); }
 .res-dora { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 13px; color: #a9b8b2; } /* wrap: 表示牌を増やした対局で、表と裏が7枚ずつでも板からはみ出さない */
 .res-dora .grp { display: flex; gap: 2px; }
 .res-dora .tile { --w: 3; }
@@ -605,6 +607,31 @@ button { font-family: inherit; color: inherit; }
 .rank .rt i { margin-left: 6px; font-style: normal; }
 .rank .rt i.plus, .st-table .plus { color: #7fe0a8; }
 .rank .rt i.minus, .st-table .minus { color: #ff8f8f; }
+/* 背の低い画面（スマホの横持ちと、縦に持って90度回して描く間）の結果の板・終局の板: 役が6つあっても点数の表と「次へ」が一度に見えるように詰め、
+   入り切らないとき（2人のロンなど）もボタンの列は板の下端に貼り付ける（本人決定 2026-12-23。4案の比較画像から。仕様書 6.8章） */
+@media (max-height: 599px), (orientation: portrait) and (pointer: coarse) and (max-width: 599px) {
+  .card.res { padding: 8px 14px 0; }
+  .card.res .card-foot { position: sticky; bottom: 0; z-index: 3; margin: 6px -14px 0; padding: 4px 0; background: #16221f; border-top: 1px solid rgba(216, 181, 106, .35); }
+  .card.res .res-win + .res-win { margin-top: 8px; padding-top: 8px; }
+  .card.res .res-title { margin-bottom: 3px; }
+  .card.res .res-title .how { font-size: 20px; }
+  .card.res .res-hand { margin-bottom: 5px; }
+  .card.res .res-dora { margin-bottom: 3px; }
+  .card.res .res-dora .tile { --w: 2.4; }
+  .card.res .yaku { margin-bottom: 2px; }
+  .card.res .yaku li { font-size: 14px; padding: 1px 2px; }
+  .card.res .yaku-desc { margin: 0 0 2px; font-size: 12px; }
+  .card.res .res-total { margin-top: -4px; font-size: 15px; }
+  .card.res .res-total b { font-size: 22px; }
+  .card.res .scores { margin-top: 3px; }
+  .card.res .scores .cell { padding: 2px; }
+  .card.res .scores .val { display: inline; font-size: 16px; }
+  .card.res .scores .delta { display: inline; margin-left: 6px; font-size: 13px; }
+  .card.res .res-head { font-size: 19px; margin-bottom: 4px; }
+  .card.res .rank { gap: 3px; }
+  .card.res .rank .line { padding: 3px 12px; }
+  .card.res .rank .no, .card.res .rank .sc { font-size: 18px; }
+}
 
 /* ---------- 戦績の表 ---------- */
 #statsBtn { align-self: center; }
@@ -678,6 +705,7 @@ button { font-family: inherit; color: inherit; }
 /* 「あなた」の箱は青、CPU の席は金の枠でひとまとめ（本人が比較画像から選択 2026-12-10。仕様書 4章） */
 .rig-me { grid-column: 1 / -1; border-color: rgba(130, 185, 255, .6); background: rgba(70, 130, 220, .14); }
 .rig-me h3 { color: #b4d6ff; }
+.rig-me .row { flex-wrap: wrap; }
 .rig-cpus { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; padding: 8px 12px 12px;
   border-radius: 16px; border: 1px solid rgba(216, 181, 106, .5); background: rgba(216, 181, 106, .05); }
 .rig-cpus .cap { grid-column: 1 / -1; margin: 0 4px -4px; font-size: 12px; letter-spacing: .1em; color: var(--gold2); }
@@ -723,6 +751,12 @@ button { font-family: inherit; color: inherit; }
 .start-seat > span { width: 3em; text-align: right; color: var(--gold2); }
 .start-seat .num-input { width: 104px; }
 .fold-body .opt-lab { flex: none; width: 38%; text-align: right; }
+/* スマホを縦に持った幅でも、和了の演出の4つ目まで枠に収める */
+@media (max-width: 480px) {
+  #fxSeg button { white-space: nowrap; padding-left: 7px; padding-right: 7px; font-size: 14px; }
+  .fold-body .opt-row { gap: 10px; }
+}
+@media (max-width: 350px) { .fold-body .opt-row { flex-direction: column; gap: 6px; } .fold-body .opt-lab { width: auto; } }
 .fold .rig-head .ttl { display: none; }
 /* 参加者の画面は畳まずに中身だけ出す（出す項目が和了の演出の1行だけなので） */
 .fold.plain { border: none; background: none; }
@@ -811,16 +845,15 @@ body.aux-tight #aux .mark-row { gap: 4px; }
 #aux #markListBtn { padding: 7px 10px; border-color: rgba(185, 166, 255, .6); color: #e3dbff; letter-spacing: .05em; }
 #aux #markListBtn.on { background: rgba(127, 98, 224, .55); border-color: #efe9ff; }
 #aux #markListBtn:disabled { opacity: .4; cursor: default; background: rgba(8, 20, 18, .75); }
+/* 置き場所と高さは ui.js の placeMarkList が決める（画面の外に出ないように） */
 #markList {
-  position: absolute; right: 0; bottom: calc(100% + 8px); width: 230px; z-index: 11;
+  position: absolute; width: 230px; z-index: 11;
   border-radius: 12px; border: 1px solid rgba(185, 166, 255, .6); background: rgba(10, 18, 26, .96); box-shadow: 0 8px 24px rgba(0, 0, 0, .6);
 }
-@media (max-aspect-ratio: 13/10) { #markList { right: auto; left: 0; bottom: auto; top: calc(100% + 8px); } #aux .mark-row #markBtn { flex: 1; } }
-@media (max-aspect-ratio: 1/1) { #markList { top: auto; bottom: calc(100% + 8px); } }
-@media (orientation: portrait) and (pointer: coarse) and (max-width: 599px) { body.in-game #markList { left: auto; right: 0; top: auto; bottom: calc(100% + 8px); } }
+@media (max-aspect-ratio: 13/10) { #aux .mark-row #markBtn { flex: 1; } }
 #markList .ml-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 8px 6px 12px; font-size: 13px; color: #e3dbff; border-bottom: 1px solid rgba(185, 166, 255, .25); }
 #aux #markList .ml-x { padding: 0 8px; border: none; background: none; font-size: 18px; line-height: 1; color: #e3dbff; }
-#markList .ml-list { max-height: min(46vh, 330px); overflow-y: auto; padding: 4px; }
+#markList .ml-list { max-height: 330px; overflow-y: auto; padding: 4px; }
 #aux #markList .ml-row {
   display: flex; align-items: center; gap: 8px; width: 100%; margin: 2px 0; padding: 4px 8px; border-radius: 8px; text-align: left;
   border: 1px solid transparent; background: none; color: #e9dfc4; font-size: 13px;

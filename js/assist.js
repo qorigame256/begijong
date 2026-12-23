@@ -250,13 +250,17 @@
   }
   const riverSet = view => new Set(view.rivers[view.seat].map(e => kindOf(e.id)));
 
+  /** 鳴いた直後の番で、見逃しのフリテンか（切っても解けない。仕様書 3章）。ツモった番の view.furiten はツモ牌を除いた手の話なので使わない。 */
+  const missedAfterCall = view => ownIds(view).length % 3 === 2 && !has(view.drawn) && !!view.furiten;
   function tenpaiAfter(view, id, riichi) {
     const ids = ownIds(view).filter(t => t !== id);
     if (ids.length % 3 !== 1) return null;
     const ms = view.melds[view.seat];
     const river = riverSet(view);
     river.add(kindOf(id));
-    return tenpaiInfo(countsOf(ids), calcMelds(ms), akaOf(ids, ms), ctxOf(view, riichi ? 1 : myRiichi(view)), visibleCounts(view), river);
+    const t = tenpaiInfo(countsOf(ids), calcMelds(ms), akaOf(ids, ms), ctxOf(view, riichi ? 1 : myRiichi(view)), visibleCounts(view), river);
+    if (t && missedAfterCall(view)) t.furiten = true;
+    return t;
   }
 
   /**
@@ -415,12 +419,13 @@
    * mj_engine.js の evaluateDiscards に渡す {input, exclude}。自分が切る番で、立直していない・和了形でないときだけ（ほかは null）。
    * 見えている牌（vis）は、全員の副露・捨て牌（鳴かれた牌は副露の側で数える）・ドラ表示牌。自分の手牌は入れない（mj_engine.js の数え方）。
    * exclude は喰い替えで切れない牌の種類（選択肢の discards に1枚も無い種類）。
+   * 門前で、持ち点が立直の供託に足りないときも null（mj_engine.js は立直できるものとして数えるので、出すと高すぎる値になる）。
    */
   function evInput(view) {
     const o = view && view.options;
     if (!o || o.kind !== "turn" || view.riichi[view.seat]) return null;
     const seat = view.seat, ids = ownIds(view), ms = view.melds[seat];
-    if (ids.length % 3 !== 2 || MJ.shanten(countsOf(ids), ms.length) < 0) return null;
+    if (ids.length % 3 !== 2 || MJ.shanten(countsOf(ids), ms.length) < 0 || noRiichiPts(view)) return null;
     const seen = evSeen(view, ids);
     if (!seen) return null;
     const can = new Set(o.discards.map(kindOf));
@@ -432,6 +437,8 @@
       exclude: [...new Set(ids.map(kindOf))].filter(k => !can.has(k)),
     };
   }
+  /** 門前なのに、持ち点が足りなくて立直できないか。 */
+  const noRiichiPts = view => view.scores[view.seat] < view.kyotakuPts && view.melds[view.seat].every(m => m.type === "ankan");
   const evSpec = id => MJ.tileString(kindOf(id), isRed(id));
   const evMeld = m => ({
     type: m.type === "kakan" ? "minkan" : m.type, tile: Math.min(...m.tiles.map(kindOf)),
@@ -439,7 +446,8 @@
   });
   /**
    * 期待値の入力の見えている牌 {vis, visAka}（全員の副露・捨て牌（鳴かれた牌は副露の側で数える）・ドラ表示牌。自分の手牌 ids は入れない）。
-   * 万能牌が手か河に見えている・同じ牌が5枚以上見えている（牌操作の写しがある）ときは null（mj_engine.js は万能牌と1種類5枚以上を数えられない。仕様書 4章）。
+   * 万能牌が手か河に見えている・同じ牌が5枚以上か普通の5が4枚以上見えている（牌操作の写しがある）ときは null
+   * （mj_engine.js は万能牌と1種類5枚以上を数えられず、普通の5が4枚あると、残っていない赤5を引けるものとして数える。仕様書 4章）。
    */
   function evSeen(view, ids) {
     if (ids.some(MJ.isWild) || view.rivers.some(rv => rv.some(e => MJ.isWild(e.id)))) return null;
@@ -450,6 +458,10 @@
     view.doraInd.forEach(add);
     const all = countsOf(ids);
     for (let k = 0; k < 34; k++) if (all[k] + vis[k] > 4) return null;
+    for (let s = 0; s < 3; s++) {
+      const k = s * 9 + 4;
+      if (all[k] + vis[k] - visAka[s] - ids.filter(id => kindOf(id) === k && isRed(id)).length > 3) return null;
+    }
     return { vis, visAka };
   }
   function evBase(view, seen) {
@@ -462,8 +474,11 @@
 
   /**
    * 鳴く・鳴かないの期待値の比較（仕様書 6章⑱）に渡す入力。ポン・チーを聞かれていて、ロンできない・立直していないときだけ（ほかは null）。
-   * → {pass: {input, exclude, key, shanten, noRiichi}, calls: [{type: "pon"|"chi", own, input, exclude, shanten}]}
-   *   pass（鳴かない）: 手に聞かれている牌を足した14枚型の手で、その牌を切る候補の値＝いまの13枚の手の値（その牌は山に無いので、手に入れて切っても山の数え方は変わらない）。
+   * → {pass: {input, exclude, key, shanten, noRiichi, extra}, calls: [{type: "pon"|"chi", own, input, exclude, shanten}]}
+   *   pass（鳴かない）: 手に「見えていて、足してもシャンテン数が進まない牌」を1枚足した14枚型の手で、その牌を切る候補の値＝いまの13枚の手の値
+   *     （その牌は山に無いので、手に入れて切っても山の数え方は変わらない）。足すのは、聞かれている牌が進まない牌ならそれ、進む牌ならほかの見えている牌。
+   *     進む牌を足すと、mj_engine.js の手変わりを探す範囲（14枚のシャンテン数 + extra）が1段せまくなり、値が低く出る。
+   *     進まない牌が1つも見えていないときだけ、聞かれている牌を足して extra: 2 で補う。
    *     noRiichi: その牌を切って立直した値は使わない（実際には切らないので、見送った直後には立直できない。立直は次の自分のツモから）。
    *     key はその候補の Assist.evKey。ツモの回数は、切った人の次の席から順にツモって自分の番が何回来るか。
    *   calls（鳴く）: 鳴いたあとの手で、喰い替えでない牌のうちいちばん良い切り方。ツモの回数は、自分が切ったあと（evInput と同じ数え方）。
@@ -477,20 +492,31 @@
     if (ids.length % 3 !== 1) return null;
     const seen = evSeen(view, ids);
     if (!seen) return null;
-    const k = kindOf(o.tile), red = isRed(o.tile), left = view.liveLeft;
-    const minus = (vis, visAka) => { vis[k]--; if (red) visAka[(k / 9) | 0]--; }; // 聞かれている牌を河から手（か副露）へ移す
-    // 鳴かない: 聞かれている牌を手に入れ、その牌だけを切る候補にする
+    if (noRiichiPts(view)) return null;
+    const k = kindOf(o.tile), left = view.liveLeft;
+    // 鳴かない: 見えている牌 pad を1枚手に移し、その牌だけを切る候補にする
+    const c13 = countsOf(ids), s13 = MJ.shanten(c13, ms.length);
+    const still = x => { c13[x]++; const s = MJ.shanten(c13, ms.length); c13[x]--; return s === s13; };
+    let pad = o.tile, extra;
+    if (!still(k)) {
+      // 引き直すと手変わりの数え方に少し影響するので、見えている枚数がいちばん多い牌（同じなら字牌の側）にする。5は赤と普通があるので使わない
+      let j = -1;
+      for (let x = 33; x >= 0; x--) if (seen.vis[x] > (j < 0 ? 0 : seen.vis[j]) && !c13[x] && !(x < 27 && x % 9 === 4) && still(x)) j = x;
+      if (j >= 0) pad = j * 4 + 3; else extra = 2;
+    }
+    const pk = kindOf(pad), red = isRed(pad);
     const pv = seen.vis.slice(), pa = seen.visAka.slice();
-    minus(pv, pa);
+    pv[pk]--;
+    if (red) pa[(pk / 9) | 0]--;
     const d = (seat - o.from + 4) % 4;
-    const hand14 = ids.concat([o.tile]);
+    const hand14 = ids.concat([pad]);
     const pass = {
       input: Object.assign(evBase(view, { vis: pv, visAka: pa }), {
         hand: hand14.map(evSpec), melds: ms.map(evMeld),
         draws: left >= d ? Math.floor((left - d) / 4) + 1 : 0, haiteiLast: left >= d && (left - d) % 4 === 0,
       }),
-      exclude: [...new Set(ids.map(kindOf))].filter(x => x !== k),
-      key: evKey(k, red), shanten: MJ.shanten(countsOf(ids), ms.length), noRiichi: true,
+      exclude: [...new Set(ids.map(kindOf))].filter(x => x !== pk),
+      key: evKey(pk, red), shanten: s13, noRiichi: true, extra,
     };
     // 鳴く: 鳴いた3枚は副露として見えている牌に入る（聞かれている牌は河で数え済み）
     const one = (type, own) => {
@@ -527,6 +553,7 @@
     const c = countsOf(ids), vis = visibleCounts(view), river = riverSet(view);
     const ctx = ctxOf(view, myRiichi(view));
     const turn = ids.length % 3 === 2;
+    const missed = missedAfterCall(view);
     const out = { turn, shanten: MJ.shanten(c, nm), discards: null, now: null, chances: chances(c, melds, ctx, vis, false), defense: defense(view) };
 
     if (turn) {
@@ -556,6 +583,7 @@
             const rv = new Set(river);
             rv.add(k);
             tenpai = tenpaiInfo(c, melds, akaOf(ids, ms) - (isRed(id) ? 1 : 0), ctx, vis, rv);
+            if (tenpai && missed) tenpai.furiten = true;
           }
           c[k]++;
           const info = { k, red: isRed(id), shanten: s, uke, total, keep: false, mark: false, best: false, tenpai };

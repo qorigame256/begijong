@@ -406,14 +406,16 @@
         const seqs = sets.filter(s => s.type === "seq");
         const kans = sets.filter(s => s.type === "kan").length;
         const ankou = trips.filter(s => s.concealed).length;
-        const dragons = trips.filter(s => isDragon(s.tile)).length;
-        const winds = trips.filter(s => isWind(s.tile)).length;
+        // 種類の数で数える（牌操作の5枚目以上があると、同じ字牌の刻子が2組・刻子と雀頭になる）
+        const honorTrips = new Set(trips.filter(s => s.tile >= 27).map(s => s.tile));
+        const dragons = [...honorTrips].filter(k => isDragon(k)).length;
+        const winds = [...honorTrips].filter(k => isWind(k)).length;
 
         const ym = [];
         if (ankou === 4) ym.push(w.kind === "pair" ? ["四暗刻単騎", 2] : ["四暗刻", 1]);
         if (dragons === 3) ym.push(["大三元", 1]);
         if (winds === 4) ym.push(["大四喜", 2]);
-        else if (winds === 3 && isWind(pair)) ym.push(["小四喜", 1]);
+        else if (winds === 3 && isWind(pair) && !honorTrips.has(pair)) ym.push(["小四喜", 1]);
         if (kans === 4) ym.push(["四槓子", 1]);
         ym.push(...shapeYakuman(allC));
         if (ym.length) {
@@ -460,7 +462,7 @@
         }
         if (kans === 3) yaku.push(["三槓子", 2]);
         if (allOf(allC, isYaochu)) yaku.push(["混老頭", 2]);
-        if (dragons === 2 && isDragon(pair)) yaku.push(["小三元", 2]);
+        if (dragons === 2 && isDragon(pair) && !honorTrips.has(pair)) yaku.push(["小三元", 2]);
         const fk = flushKind(allC);
         if (fk === "honitsu") yaku.push(["混一色", menzen ? 3 : 2]);
         if (fk === "chinitsu") yaku.push(["清一色", menzen ? 6 : 5]);

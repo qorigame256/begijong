@@ -291,7 +291,11 @@
     setConnected(seat, on) {
       if (!this.human[seat] || this.connected[seat] === !!on) return;
       this.connected[seat] = !!on;
-      if (on) this.resync(seat);
+      if (on) {
+        // 代打ちの答えだけで決まる問いを伏せている間に戻ったら、決め直す（そのままだと、誰にも問いが出ず、誰も答えずに止まる）
+        if (this._held()) { this.cpuCall = null; this.hold = null; this.dirty = true; this._planCpuCalls(); }
+        this.resync(seat);
+      }
       this._wake();
     }
     /** その席へ、いまの状態を送り直す（つなぎ直した人向け。いない間のできごとは飛ばし、入力はやり直させる）。 */

@@ -3,7 +3,7 @@
  * 何切るシミュレーター.html に埋め込んでブラウザで使う（window.MJ）。node ではテスト（tools/test_engine.js）から require する。
  * 牌の番号: 萬子 0〜8・筒子 9〜17・索子 18〜26・字牌 27〜33（東南西北白發中）。赤5は番号では普通の5と同じに数え、別に枚数を持つ。
  * 牌の文字列は mjai 形式（'1m'〜'9s'、赤5は '5mr'、字牌は E S W N P F C）。
- * 点数のルールは雀魂の段位戦（CLAUDE.md「雀魂の点数ルール」）。
+ * 点数のルールは雀魂の段位戦（.claude/rules/nanikiru.md「雀魂の点数ルール」）。
  */
 (function (root, factory) {
   const api = factory();
@@ -576,7 +576,7 @@
       this.lastKakan = null;
       this.lastAnkan = null; // 暗槓した直後（国士無双は暗槓をロンできる。和了牌は暗槓した牌）
       this.results = [];
-      // チー出しの読み（CLAUDE.md「チー出しの読み」）。席ごとに、いま効いている読み {safe, called, consumed, discard} か null
+      // チー出しの読み（.claude/rules/nanikiru.md「チー出しの読み」）。席ごとに、いま効いている読み {safe, called, consumed, discard} か null
       this.chiReads = [null, null, null, null];
       this.pendingChi = [null, null, null, null]; // チーした直後で、まだ打牌していない席の {called, consumed, furiten}
       this.passedSince = [[], [], [], []]; // 席ごとに、自分の最後の打牌のあとに他家が出した牌（同巡内のフリテンを見るため）
@@ -588,6 +588,7 @@
         case "tsumo":
           this.hands[a].push(e.pai);
           this.tilesLeft--;
+          if (this.lastKakan) this.ippatsu.fill(false); // 加槓が槍槓されずに成立した（嶺上牌を引いた）ので、一発が消える
           this.lastTsumo = { actor: a, pai: e.pai };
           this.lastKakan = null;
           this.lastAnkan = null;
@@ -646,7 +647,7 @@
           pon.added = e.pai;
           this.chiReads[a] = null;
           for (let s = 0; s < 4; s++) if (s !== a) this.passedSince[s].push(k); // 槍槓で和了れた牌も同巡内のフリテンになる
-          this.ippatsu.fill(false);
+          // 一発はここでは消さない（槍槓の和了には一発が付く）。嶺上牌を引いたとき（tsumo）に消す
           this.anyCall = true;
           this.afterKan = a;
           this.lastKakan = { actor: a, pai: e.pai };
@@ -731,7 +732,7 @@
   }
 
   // ---------- 一人麻雀モデルの期待値 ----------
-  // 前提は CLAUDE.md「何切るシミュレーター」。計算のしかた:
+  // 前提は .claude/rules/nanikiru.md「何切るシミュレーター」。計算のしかた:
   //  - 自分だけが残り draws 回ツモる。他家は何もしない。和了はツモのみ。途中で鳴かない（はじめからある副露はそのまま）。
   //  - j 回目（0 始まり）のツモで牌 k を引く確率 = 山の残り(k) ÷ (S − j)。S は計算を始めたときに見えていない牌の総数。
   //    山の残り(k) = 4 − 見えている枚数 − max(いまの手の枚数, 計算を始めたときの14枚の中の枚数)（切った牌は山に戻さない）。
@@ -864,6 +865,11 @@
     const all = counts34(hand), allAka = akaCounts(hand);
     for (let k = 0; k < 34; k++) if (all[k] + vis[k] > 4) errors.push(`${indexLabel(k)} が ${all[k] + vis[k]} 枚あります（4枚まで）`);
     for (let s = 0; s < 3; s++) if (allAka[s] + visAka[s] > 1) errors.push(`赤5${"mps"[s]} が ${allAka[s] + visAka[s]} 枚あります（1枚まで）`);
+    // 5は普通の5が3枚・赤5が1枚（雀魂の段位戦）。普通の5を4枚入れると、無いはずの赤5を引ける計算になる
+    for (let s = 0; s < 3; s++) {
+      const k = [4, 13, 22][s], normal = all[k] - allAka[s] + vis[k] - visAka[s];
+      if (normal > 3) errors.push(`普通の5${"mps"[s]} が ${normal} 枚あります（3枚まで。残りの1枚は赤5）`);
+    }
     // 山の牌はすべて自分から見えていない牌なので、見えていない牌は山の残り枚数以上あるはず（打ち間違いを知らせる。分母0も防ぐ）
     const unseen = 136 - hand.length - vis.reduce((a, b) => a + b, 0);
     if (Number.isInteger(tl) && tl >= 0 && unseen < tl) errors.push(`見えていない牌が ${unseen} 枚しかなく、山の残り ${tl} 枚より少なくなっています（見えている牌か山の残り枚数の打ち間違い）`);
@@ -952,6 +958,11 @@
     const Haka = akaCounts(input.hand);
     // 赤5は1色に1枚（雀魂の段位戦）。手の中の赤5は色ごとに1ビットで持つので、同じ色の赤5が2枚ある手は数え間違える。計算しない
     for (let s = 0; s < 3; s++) if (Haka[s] + ((input.visAka || [])[s] || 0) > 1) throw new Error(`赤5${"mps"[s]} が ${Haka[s] + ((input.visAka || [])[s] || 0)} 枚あります（1枚まで）`);
+    // 普通の5は1色に3枚。4枚ある入力では、山に無い赤5を残っているとみなしてしまう。計算しない
+    for (let s = 0; s < 3; s++) {
+      const k = [4, 13, 22][s], normal = H[k] - Haka[s] + input.vis[k] - ((input.visAka || [])[s] || 0);
+      if (normal > 3) throw new Error(`普通の5${"mps"[s]} が ${normal} 枚あります（3枚まで）`);
+    }
     const W0 = new Int8Array(34);
     let S = 0;
     for (let k = 0; k < 34; k++) {
@@ -1226,7 +1237,7 @@
     // ----- 読みの重み（opt.weightSets）。探索で作った手のつながりは重みに関係しないので、値の計算だけを重みの組ごとにやり直す -----
     // 組の中身は牌34種ごとの「1枚あたりのツモりやすさ」の比（null は読みなし = すべて1）。
     // 牌 k を引く確率 = m[k] × 残り(k) ÷ (S − j)。m[k] = 比[k] × S ÷ Σ(比 × 計算を始めたときの残り) で、
-    // 計算を始めたときの確率の合計が1のままになるようにそろえる（CLAUDE.md「何切る計算機」の読み）。
+    // 計算を始めたときの確率の合計が1のままになるようにそろえる（.claude/rules/nanikiru.md「何切る計算機」の読み）。
     const sets = opt.weightSets && opt.weightSets.length ? opt.weightSets : [null];
     function transitionWeights(raw) {
       if (!raw) return tW;

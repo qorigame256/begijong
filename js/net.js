@@ -14,6 +14,9 @@
  *   onReady(msg)    中継所に入れた（つなぎ直すたびに呼ぶ）。部屋主には msg.guests（いまいる参加者の id）、参加者には msg.host（部屋主がいるか）
  *   onSys(msg)      部屋主へ { sys: "join" | "leave", id }、参加者へ { sys: "host", on }
  *   onData(d, from) 相手が send した d（部屋主には from = 参加者の id）
+ *
+ *   Net.safePacket(p) → 部屋主から届いた packet（table.js の _packet）を画面に出してよいか。画面は packet の値を HTML に組み込むので、
+ *     改造した部屋主が HTML を混ぜた値を1つでも含む packet は、丸ごと捨てる（仕様書 5章）。名前（view.names）だけはどんな文字でもよい（ui.js の esc で出す）。
  */
 (function (root) {
   "use strict";
@@ -68,5 +71,23 @@
     };
   }
 
-  root.Net = { open };
+  const SAFE_TEXT = /^[^<>&"'`=\\]{0,60}$/; // タグにも属性の外にも抜けられない文字だけ
+  function safePacket(p) {
+    const ok = (x, depth) => {
+      if (x === null || x === undefined || typeof x === "boolean") return true;
+      if (typeof x === "number") return Number.isFinite(x);
+      if (typeof x === "string") return SAFE_TEXT.test(x);
+      if (typeof x !== "object" || depth > 12) return false;
+      if (Array.isArray(x)) return x.every(y => ok(y, depth + 1));
+      return Object.keys(x).every(k => SAFE_TEXT.test(k) && ok(x[k], depth + 1));
+    };
+    if (!p || typeof p !== "object" || !p.view || typeof p.view !== "object" || !Array.isArray(p.events)) return false;
+    const names = p.view.names;
+    if (!Array.isArray(names) || names.length !== 4 || !names.every(n => typeof n === "string")) return false;
+    return ok(Object.assign({}, p, { view: Object.assign({}, p.view, { names: null }) }), 0);
+  }
+
+  const Net = { open, safePacket };
+  if (typeof module === "object" && module.exports) module.exports = Net;
+  else root.Net = Net;
 })(typeof self !== "undefined" ? self : this);

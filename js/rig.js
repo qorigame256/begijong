@@ -386,11 +386,13 @@
       // 配牌ドラの指定があれば、配る前に1枚目のドラ表示牌を決める（指定が無ければ今までどおり配ったあとに抽選。乱数の順を変えないため）
       this.preDora = null;
       const wants = on ? [0, 1, 2, 3].filter(s => cfgs[s].dora !== null).map(s => ({ s, n: cfgs[s].dora, allow: this._allow(s), blocked: this._blocked(s) })) : [];
-      this.doraWants = wants; // 局の始めの2枚目からのドラ表示牌（startDora）も使う
+      this.doraWants = wants.map(({ s, n }) => ({ s, n })); // 局の始めの2枚目からのドラ表示牌（startDora）も使う。関数（allow）を入れない（一手戻すの写しを作れなくなる）
       if (wants.length) this.preDora = this._pickDora(game, wants);
       const dk = this.preDora === null ? null : MJ.doraOf(kindOf(this.preDora));
-      // 3. 残りを配る。運の良い席から先に選ばせる
-      const order = [0, 1, 2, 3].sort((a, b) => (on ? cfgs[b].luck - cfgs[a].luck : 0) || a - b);
+      // 3. 残りを配る。配牌ドラの指定がある席（その中では、引ける牌の限られる席）を先に、あとは運の良い席から選ばせる
+      //    （指定の席を後ろにすると、ほかの席にドラを先に取られて枚数が届かない）
+      const early = s => (cfgs[s].dora === null ? 0 : this._allow(s) || this._blocked(s) ? 2 : 1);
+      const order = [0, 1, 2, 3].sort((a, b) => (on ? early(b) - early(a) || cfgs[b].luck - cfgs[a].luck : 0) || a - b);
       for (const s of order) {
         const need = 13 - r.hands[s].length;
         if (need <= 0) continue;
@@ -524,7 +526,7 @@
       let danger = null;
       if (cfg.guard) {
         danger = new Set();
-        for (let o = 0; o < 4; o++) if (o !== seat) for (const w of game.waits(o)) danger.add(w);
+        for (let o = 0; o < 4; o++) if (o !== seat) for (const w of game.waits(o, true)) danger.add(w); // ロンの判定と同じ数え方
       }
       const allow = this._allow(seat);
       // 2. 役牌テーマの席が対子で持っている役牌を、ほかの席に引かせる（引く席の守り・テーマに反する牌は引かせない）

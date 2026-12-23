@@ -125,26 +125,32 @@
   function loadStats() {
     try { return Stats.normalize(JSON.parse(localStorage.getItem(STATS_STORE))); } catch (e) { return Stats.normalize(null); }
   }
+  let statsUnsaved = false; // 最後の保存に失敗した（読み直すと手元の記録が消えるので、手元のまま使う）
   function saveStats() {
-    try { localStorage.setItem(STATS_STORE, JSON.stringify(stats)); } catch (e) { /* 保存できなくても続ける */ }
+    try { localStorage.setItem(STATS_STORE, JSON.stringify(stats)); statsUnsaved = false; } catch (e) { statsUnsaved = true; }
   }
+  /** ほかのタブが足した分を消さないよう、変える前に端末の記録を読み直す。 */
+  function freshStats() { if (!statsUnsaved) stats = loadStats(); }
   let stats = loadStats();
   let lastRated = null; // 部屋主: いちばん最後に数えた対局 {gid, rows: [{seat, name, before, after}]}
 
   // 振り返り（仕様書 6.11章）。「迷った」の印を付けた場面を、各自の端末に残す（記録の形は review.js）
   const REVIEW_STORE = "settai-mahjong-review" + AS;
+  let reviewsUnsaved = false; // 最後の保存に失敗した（読み直すと手元の場面が消えるので、手元のまま使う）
   function loadReviews() {
+    if (reviewsUnsaved) return reviews;
     try { return Review.normalize(JSON.parse(localStorage.getItem(REVIEW_STORE))); } catch (e) { return Review.normalize(null); }
   }
   function saveReviews() {
-    try { localStorage.setItem(REVIEW_STORE, JSON.stringify(reviews)); } catch (e) { /* 保存できなくても続ける */ }
+    try { localStorage.setItem(REVIEW_STORE, JSON.stringify(reviews)); reviewsUnsaved = false; } catch (e) { reviewsUnsaved = true; }
   }
   let reviews = loadReviews();
   // いまの対局の印。game: 記録中の対局（初めて印を付けたときに作る）、pending: 自分が切る番に押した（切ったら印を付ける）、
   // last: 直前に切った場面 {scene, marked}（次に自分が切る番が来るか、次の局が始まるまで印を付け外しできる）、n: 打牌の通し番号
   // round: この局の自分の答え（{scene, marked, auto, checked: 打牌の自動チェックで拾ったか}。古い順。最後が last）。listOpen: 「…」の一覧を開いているか
   // checked: この局の打牌の自動チェックを済ませたか（局に1回。仕様書 6.11章）
-  const mark = { game: null, pending: false, last: null, n: 0, round: [], listOpen: false, checked: false };
+  // saved: 端末に残せた場面の番号（保存先に無くなっていたら、ほかのタブで消された場面。saveMark）
+  const mark = { game: null, pending: false, last: null, n: 0, round: [], listOpen: false, checked: false, saved: new Set() };
 
   // ---------- 牌操作の設定パネル ----------
   const SEAT_LABEL = ["あなた", "下家", "対面", "上家"];
@@ -553,7 +559,19 @@
     const leftSide = getComputedStyle(aux).alignItems !== "stretch";
     document.body.classList.toggle("aux-tight", leftSide && (document.body.clientWidth - tbl.offsetWidth) / 2 < 112);
   }
-  window.addEventListener("resize", fitAux);
+  window.addEventListener("resize", () => { fitAux(); placeMarkList(); fitHands(); });
+  /** 結果の板の手牌が1段に収まらないとき（大きい画面の門前の手・副露の多い手）だけ、牌を縮めて1段にする。 */
+  function fitHands() {
+    for (const el of overlay.querySelectorAll(".res-hand")) {
+      el.style.removeProperty("--fit");
+      if (el.scrollWidth <= el.clientWidth) continue;
+      let fit = 1;
+      for (let i = 0; i < 4 && el.scrollWidth > el.clientWidth; i++) {
+        fit = Math.floor(fit * el.clientWidth / el.scrollWidth * 995) / 1000;
+        el.style.setProperty("--fit", fit);
+      }
+    }
+  }
 
   /** 対局の画面を出して、packet を受け取れるようにする。send: 自分の行動の送り先。 */
   function openGame(send) {
@@ -570,8 +588,10 @@
     mlog = mh = null; mlogSaves = [];
     fxQ = []; liveAnims = [];
     resetAuto();
-    mark.game = mark.last = null; mark.pending = false; mark.n = 0; mark.round = []; mark.listOpen = false; mark.checked = false;
+    mark.game = mark.last = null; mark.pending = false; mark.n = 0; mark.round = []; mark.listOpen = false; mark.checked = false; mark.saved.clear();
+    fxStart.clear(); // 前の対局の同じ局・同じ席の和了から数えない
     $("#reviewModal").classList.add("hidden");
+    $("#statsModal").classList.add("hidden"); // 参加者が戦績を見ている間に、部屋主が対局を始めたとき
     closeDrill(); // 参加者が何切る問題を解いている間に、部屋主が対局を始めたとき
     drawAux();
     bubbles.innerHTML = "";
@@ -615,7 +635,7 @@
       drawAux();
     }
     if (p.retry) sentAsk = -1;
-    if (p.undone !== null && p.undone !== undefined) { sentAsk = -1; undoneAsk = p.ask; dropUndone(p.undone); } // 一手戻した（仕様書 6.15章）
+    if (p.undone !== null && p.undone !== undefined) { sentAsk = -1; undoneAsk = p.ask; fxStart.clear(); dropUndone(p.undone); } // 一手戻した（仕様書 6.15章）
     if (p.ask !== lastAsk || !v.options) { lastAsk = p.ask; uiMode = "normal"; selected = null; choices = []; }
     if (mortalOk) {
       if (!mlog || mlog.seat !== v.seat) mlog = new Mortal.Log(v.seat);
@@ -704,9 +724,19 @@
     if (fxb) fxAfter(fxb);
     replayLive();
     applySame();
+    fitBand();
     $("#rigBadge").classList.toggle("hidden", !pkt.rigShown);
     drawMark();
     drawUndo();
+  }
+  /** 帯の札が行動のボタンの下に入るときだけ、帯の幅をボタンの左までにして折り返す。回して描く画面でも同じ値になる offset で測る。 */
+  function fitBand() {
+    const band = $("#board .assist"), act = $("#board .actions");
+    if (!band) return;
+    band.style.maxWidth = "";
+    if (!act) return;
+    const room = act.offsetLeft - band.offsetLeft, gap = act.offsetHeight * 0.15;
+    if ([...band.children].some(c => c.offsetLeft + c.offsetWidth > room - gap)) band.style.maxWidth = `${Math.floor(room - gap)}px`;
   }
   function centerHtml() {
     const doraTiles = [], n = doraSlots(v.doraInd.length), first = v.doraStart || 1;
@@ -1052,7 +1082,7 @@
     const pp = a.guard ? asst.pushPull : null;
     if (pp) {
       const word = { push: "押し", watch: "様子見", fold: "降り" }[pp.verdict];
-      h += `<span class="a-pill pp ${pp.verdict}" title="立直を受けているときの目安です。自分のシャンテン数だけで決めています">${word}${pp.verdict === "fold" ? ` <i>現物${pp.safe}枚</i>` : ""}</span>`;
+      h += `<span class="a-pill pp pp-${pp.verdict}" title="立直を受けているときの目安です。自分のシャンテン数だけで決めています">${word}${pp.verdict === "fold" ? ` <i>現物${pp.safe}枚</i>` : ""}</span>`;
     }
     const f = focusDiscard();
     if (f) {
@@ -1094,7 +1124,7 @@
   /** 帯の中身だけを描き直す（マウスを動かすたびに盤面全体を作り直さない）。 */
   function updateAssist() {
     const el = board.querySelector(".assist");
-    if (el && v && v.hand) el.innerHTML = assistInner();
+    if (el && v && v.hand) { el.innerHTML = assistInner(); fitBand(); }
   }
   /** 触れている牌と同じ種類の牌（河・副露・ドラ表示牌・手牌）を光らせる。 */
   function applySame() {
@@ -1206,7 +1236,26 @@
     }).reverse();
     const list = box.querySelector(".ml-list"), top = list ? list.scrollTop : 0;
     box.innerHTML = `<div class="ml-head">この局の判断<button type="button" class="ml-x" data-ml-close>×</button></div><div class="ml-list">${rows.join("")}</div>`;
+    placeMarkList();
     box.querySelector(".ml-list").scrollTop = top; // 描き直しても見ていた位置のまま
+  }
+  /**
+   * 「…」の一覧を画面の中に置く。補助ボタンの上か下に広いほうの空きがあればそこ、狭ければ（低い画面）ボタンの右に画面の高さいっぱいで出す。
+   * 縦に持ったスマホは body を回して描くので、回転の影響を受けない offset・client の値で測る。
+   */
+  function placeMarkList() {
+    const box = $("#markList"), aux = $("#aux"), list = box.querySelector(".ml-list");
+    if (!mark.listOpen || !list) return;
+    const W = document.body.clientWidth, H = document.body.clientHeight, M = 8, base = box.offsetParent === aux ? aux : box.offsetParent;
+    const up = aux.offsetTop - M * 2, down = H - aux.offsetTop - aux.offsetHeight - M * 2, need = 220;
+    const side = Math.max(up, down) < need, room = side ? H - M * 2 : Math.max(up, down);
+    list.style.maxHeight = `${Math.max(60, Math.min(330, room - (box.offsetHeight - list.offsetHeight)))}px`;
+    const h = box.offsetHeight, w = box.offsetWidth;
+    const x = side ? aux.offsetLeft + aux.offsetWidth + M : Math.max(M, aux.offsetLeft + aux.offsetWidth - w);
+    const y = side ? Math.max(M, Math.min(aux.offsetTop, H - M - h)) : up >= down ? aux.offsetTop - M - h : aux.offsetTop + aux.offsetHeight + M;
+    const ox = base === aux ? aux.offsetLeft : 0, oy = base === aux ? aux.offsetTop : 0;
+    box.style.left = `${Math.min(x, W - M - w) - ox}px`;
+    box.style.top = `${y - oy}px`;
   }
   /** 直前に切った場面に印を付ける（外す）。 */
   const setMarked = on => setEntry(mark.last, on);
@@ -1216,12 +1265,27 @@
     if (mark.game.scenes.includes(sc)) return true;
     if (mark.game.scenes.length >= Review.SCENES_MAX) return false;
     mark.game.scenes.push(sc);
+    mark.saved.delete(sc.n);
     mark.game.scenes.sort((a, b) => a.n - b.n);
     return true;
   }
-  /** ほかのタブで消した分を書き戻さないよう、保存先を読み直してから記録中の対局を入れる。 */
+  /** ほかのタブで消した分を書き戻さないよう、保存先を読み直してから記録中の対局を入れる。その対局の、ほかのタブで書いたメモ・消した場面も手元に合わせる。 */
   function saveMark() {
-    if (mark.game) { reviews = Review.put(loadReviews(), mark.game); saveReviews(); }
+    if (!mark.game) return;
+    const store = loadReviews(), old = store.games.find(g => g.id === mark.game.id);
+    if (old !== mark.game && !reviewsUnsaved) {
+      const at = n => old && old.scenes.find(s => s.n === n);
+      mark.game.scenes = mark.game.scenes.filter(sc => {
+        const s = at(sc.n);
+        if (s) { sc.memo = s.memo; return true; }
+        if (!mark.saved.has(sc.n)) return true; // まだ残していない場面
+        for (const l of mark.round) if (l.scene === sc) l.marked = l.checked = false;
+        return false;
+      });
+    }
+    reviews = Review.put(store, mark.game);
+    saveReviews();
+    if (!reviewsUnsaved) mark.saved = new Set(mark.game.scenes.map(s => s.n));
   }
   /** この局の答え l の場面に印を付ける（外す）。付けた・外したら端末に残す。自動で拾った場面は、印を外しても振り返りに残す。 */
   function setEntry(l, on) {
@@ -1533,6 +1597,7 @@
   function modal(html) {
     overlay.innerHTML = html;
     overlay.classList.remove("hidden");
+    fitHands();
     return new Promise(res => { overlayResolve = res; });
   }
   function hideOverlay() {
@@ -1711,7 +1776,7 @@
     const mk = mark.last ? `<button type="button" class="bigbtn small ghost mark-res ${mark.last.marked ? "on" : ""}" data-mark>迷った</button>` : "";
     // 一手戻す（仕様書 6.15章）: 放銃・相手の和了・流局の前へ戻せる
     const ud = pkt.canUndo ? `<button type="button" class="bigbtn small ghost" data-undo>一手戻す</button>` : "";
-    modal(`<div class="card">${body}<div class="card-foot">${mk}${ud}<button type="button" class="bigbtn small" data-close="next">次へ</button></div></div>`);
+    modal(`<div class="card res">${body}<div class="card-foot">${mk}${ud}<button type="button" class="bigbtn small" data-close="next">次へ</button></div></div>`);
     // 点数の表が出てから 0.4秒で数え始める（流局の板は表がはじめから出ているので 0.4秒）
     countScores(res.type === "win" ? speed((scoresAt + 0.4) * 1000) : speed(400));
   }
@@ -1723,7 +1788,7 @@
       <span class="no">${i + 1}位</span><span class="nm">${esc(v.names[s])}<span class="rt"></span></span>
       <span class="sc">${Number(f.scores[s])}</span><span class="pt">${f.points[i] > 0 ? "+" : ""}${Number(f.points[i]).toFixed(1)}</span></div>`).join(""); // 参加者には部屋主から届いた値なので、数として出す（文字を HTML として読ませない）
     const my = session;
-    modal(`<div class="card"><div class="res-head">終局</div><div class="rank">${lines}</div>
+    modal(`<div class="card res"><div class="res-head">終局</div><div class="rank">${lines}</div>
       <div class="card-foot">
         ${mark.game && mark.game.scenes.length ? `<button type="button" class="bigbtn small ghost" data-review>振り返り</button>` : ""}
         <button type="button" class="bigbtn small ${mode === "guest" ? "" : "ghost"}" data-close="home">${mode === "solo" ? "はじめの画面へ" : "部屋へ戻る"}</button>
@@ -1750,6 +1815,7 @@
   }
   /** 終局した（部屋主）。人が2人以上座っていた対局なら、戦績とレートに入れる。 */
   function recordStats(sum, gid) {
+    freshStats();
     const res = Stats.record(stats, sum);
     if (!res.rows.length) return;
     stats = res.store;
@@ -1781,6 +1847,7 @@
     if (!b || JOIN_CODE) return;
     const name = b.dataset.stDel;
     if (!confirm(`「${name}」の戦績を消しますか？（元に戻せません）`)) return;
+    freshStats();
     stats = Stats.remove(stats, name);
     saveStats();
     drawStats();
@@ -2057,7 +2124,19 @@
       ${memo}
       ${table}`;
   }
+  // メモを日本語で変換している間は板を描き直さない（入力欄が作り直されると変換が切れて、文字が二重に入る）。変換が終わってから1回描く
+  const memoIme = { on: false, redraw: false };
+  function memoImeEnd() {
+    if (!memoIme.on) return;
+    memoIme.on = false;
+    if (memoIme.redraw) setTimeout(() => { if (memoIme.redraw && !memoIme.on) drawReview(); }, 0); // 確定した文字の input（保存）が先
+  }
+  $("#reviewBody").addEventListener("compositionstart", e => { if (e.target.closest("[data-rv-memo]")) memoIme.on = true; });
+  $("#reviewBody").addEventListener("compositionend", memoImeEnd);
+  $("#reviewBody").addEventListener("focusout", memoImeEnd);
   function drawReview() {
+    if (memoIme.on && document.activeElement && document.activeElement.matches("#reviewBody [data-rv-memo]")) { memoIme.redraw = true; return; }
+    memoIme.on = memoIme.redraw = false;
     const g = rv.gid ? rvGame() : null;
     if (rv.gid && !g) rv.gid = null;
     let h;
@@ -2095,6 +2174,7 @@
     try { localStorage.setItem(REVIEW_STORE, JSON.stringify(fresh)); } catch (err) { /* 保存できなくても続ける */ }
   });
   $("#reviewBody").addEventListener("click", e => {
+    memoIme.on = false; // 押した操作の描き直しは止めない
     const del = e.target.closest("[data-rv-del]");
     if (del) {
       if (!confirm("この対局の振り返りを消しますか？（元に戻せません）")) return;
@@ -2185,7 +2265,11 @@
     return new Promise(res => {
       const done = d => { w.removeEventListener("message", on); w.removeEventListener("error", fail); res(d); };
       const on = e => { if (e.data && e.data.id === id) done(e.data.ok ? e.data : null); };
-      const fail = () => done(null);
+      const fail = () => { // 起動できなかった Worker は答えを返さないので捨てる（次の頼みで作り直す）
+        w.terminate();
+        if (drWorker === w) drWorker = null;
+        done(null);
+      };
       w.addEventListener("message", on);
       w.addEventListener("error", fail);
       w.postMessage({ id, level, seed, mortal: mortalOk });
@@ -2267,7 +2351,7 @@
     const head = `<div class="as-head rv-head"><span class="ttl">何切る問題</span>${lv}${redoBtn}
       ${sc ? `<span class="dr-nth">この局の${sc.view.rivers[sc.view.seat].length + 1}打目</span>` : ""}
       ${dr.solved ? `<span class="dr-score">${dr.solved}問中${dr.right}問正解</span>` : ""}
-      <button type="button" class="pill dr-next" data-dr-next ${sc ? "" : "disabled"}>次の問題</button></div>`;
+      <button type="button" class="pill dr-next" data-dr-next ${sc || dr.failed ? "" : "disabled"}>次の問題</button></div>`;
     let body;
     if (!sc) body = `<div class="st-none">${dr.failed ? "問題を作れませんでした" : "問題を作っています"}</div>`;
     else {
@@ -2360,7 +2444,7 @@
         else game.names.push(`CPU ${++cpu}`);
       }
       room.playing = true;
-      room.gid++;
+      room.gid = randomText(12, "abcdefghijklmnopqrstuvwxyz0123456789"); // 数で数えると、部屋主が読み込み直したあとの対局が、前の対局と同じ番号になる
       room.missed.clear(); // 前の対局の最後の画面は、次の対局を始めたら送らない
     } else game.names = ["あなた", "CPU 下家", "CPU 対面", "CPU 上家"];
     const my = { gid: room ? room.gid : 0 };
@@ -2440,7 +2524,7 @@
     room = {
       code: saved ? saved.code : randomText(6, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"),
       key: saved ? saved.key : randomText(32, "abcdefghijklmnopqrstuvwxyz0123456789"),
-      members: [], seatId: [null, null, null, null], playing: false, gid: 0, status: "connecting", pick: 0, net: null,
+      members: [], seatId: [null, null, null, null], playing: false, gid: null, status: "connecting", pick: 0, net: null,
       missed: new Map(), // 参加者の id → 届いたと返事が来ていない最後の画面 {gid, p}
     };
     try { sessionStorage.setItem(ROOM_STORE, JSON.stringify({ code: room.code, key: room.key })); } catch (e) { /* 覚えられなくても続ける */ }
@@ -2477,6 +2561,10 @@
     homeNote = message || "";
     mode = "solo";
     goHome();
+  }
+  /** 席の無い参加者を、入った順に空いた席へ着ける（席が空くたびに呼ぶ。仕様書 5章）。 */
+  function seatWaiting() {
+    for (const m of room.members) if (!m.seat && m.online) m.seat = freeSeat();
   }
   const freeSeat = () => [1, 2, 3].find(s => !room.members.some(m => m.seat === s)) || 0;
   const gameSeatOf = id => (room.playing ? room.seatId.indexOf(id) : -1);
@@ -2517,12 +2605,14 @@
     else {
       room.members.splice(room.members.indexOf(m), 1);
       if (seat > 0) room.seatId[seat] = null;
+      seatWaiting();
     }
     sendLobby();
     drawHome();
   }
   function dropOffline() {
     room.members = room.members.filter(m => m.online);
+    seatWaiting();
   }
   /** その参加者の席のアシストの入・切（対局中はその対局の席、そうでなければ部屋の席。席が無ければ全部入）。 */
   function assistOf(m) {
@@ -2607,7 +2697,7 @@
           // 部屋主が対局を持っていない（読み込み直したなど）のに対局の画面にいたら、部屋へ戻る
           if (!d.inGame && port && !(v && v.phase === "gameEnd")) goHome();
           drawHome();
-        } else if (d.t === "state" && d.p && d.p.view) {
+        } else if (d.t === "state" && Net.safePacket(d.p)) {
           if (d.p.view.phase === "gameEnd") {
             guest.net.send({ t: "got", gid: d.gid }); // 最後の画面が届いた（部屋主は返事が来るまで送り直す。仕様書 5章）
             if (guest.endGid === d.gid) return; // 同じ対局の最後の画面を、もう受け取っている（送り直しの重なり）。部屋に戻った人を引き戻さない

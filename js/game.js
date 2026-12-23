@@ -421,7 +421,8 @@
         const s = (seat + d) % 4;
         const opt = { kind: "call", tile: id, from: seat, ron: false, pon: [], chi: [], kan: false };
         if (this._canRon(s, id, {})) opt.ron = true;
-        if (r.liveLeft > 0 && !r.riichi[s] && k !== MJ.WILD_KIND) { // 万能牌は切れない（仕様書 4章）が、河に来ても鳴かせない
+        // 四槓散了になる打牌は、ロンだけを聞く（鳴いても流局する）
+        if (!r.suukan && r.liveLeft > 0 && !r.riichi[s] && k !== MJ.WILD_KIND) { // 万能牌は切れない（仕様書 4章）が、河に来ても鳴かせない
           const same = r.hands[s].filter(t => kindOf(t) === k);
           // 鳴いたあとに切れる牌（同じ種類でも万能牌でもない牌）が残ること
           if (same.length >= 2 && r.hands[s].some(t => kindOf(t) !== k && !MJ.isWild(t))) opt.pon = pickVariants(same, 2);
@@ -792,7 +793,8 @@
       const handTurn = r.hands[seat].length % 3 === 2;
       const base = !handTurn ? r.hands[seat] : r.turn === seat && r.drawn !== null ? r.hands[seat].filter(t => t !== r.drawn) : null;
       const waits = base ? waitsOf(countsOf(base), r.melds[seat].length, true) : []; // isFuriten・assist.js と同じ数え方
-      const furiten = !!base && (r.furitenTemp[seat] || r.furitenRiichi[seat] || r.river[seat].some(e => waits.includes(kindOf(e.id))));
+      // 見逃しのフリテンは、鳴いた直後の番にも入れる（切っても解けない。仕様書 3章。assist.js が切ったあとの待ちに使う）
+      const furiten = r.furitenTemp[seat] || r.furitenRiichi[seat] || (!!base && r.river[seat].some(e => waits.includes(kindOf(e.id))));
       Object.assign(v, {
         liveLeft: r.liveLeft, doraInd: r.doraInd.slice(), turn: r.turn,
         hand: r.hands[seat].filter(t => t !== r.drawn || r.turn !== seat),

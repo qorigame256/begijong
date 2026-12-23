@@ -47,8 +47,8 @@
       }
       verb.buffer = b;
     }
-    const verbGain = ctx.createGain();
-    verbGain.gain.value = 0.32;
+    const verbGain = ctx.createGain(), VERB_GAIN = 0.32;
+    verbGain.gain.value = VERB_GAIN;
     verb.connect(verbGain).connect(master);
     const bgmBus = ctx.createGain(), seBus = ctx.createGain();
     const SE_GAIN = 0.9;
@@ -71,10 +71,11 @@
         g.gain.setTargetAtTime(0.0001, Math.max(end, t + a), rel / 4);
       }
     }
+    const wetOf = new Map(); // BGM の1回の流れ（track の g）→ その流れの残響への送り口。BGM を止めたら送り口も絞る（予約済みの音の残響だけが鳴り続けないように）
     function voice(dest, wet) {
       const g = ctx.createGain();
       g.connect(dest);
-      if (wet) { const s = ctx.createGain(); s.gain.value = wet; g.connect(s).connect(verb); }
+      if (wet) { const s = ctx.createGain(); s.gain.value = wet; g.connect(s).connect(wetOf.get(dest) || verb); }
       return g;
     }
     function osc(type, f, t, stop, dest) {
@@ -263,6 +264,9 @@
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, start); g.gain.linearRampToValueAtTime(level === undefined ? 1 : level, start + 0.6);
       g.connect(bgmBus);
+      const send = ctx.createGain();
+      send.connect(verb);
+      wetOf.set(g, send);
       let next = 0; // 次に予約する小節の番号
       return {
         mode, g,
@@ -276,12 +280,14 @@
           g.gain.cancelScheduledValues(t);
           g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), t);
           g.gain.linearRampToValueAtTime(0.0001, t + (dur || 0.8));
-          setTimeout(() => { try { g.disconnect(); } catch (e) { /* もう外れている */ } }, ((dur || 0.8) + 0.5) * 1000 + Math.max(0, (t - ctx.currentTime) * 1000));
+          send.gain.setValueAtTime(1, t);
+          send.gain.linearRampToValueAtTime(0.0001, t + (dur || 0.8));
+          setTimeout(() => { wetOf.delete(g); try { g.disconnect(); send.disconnect(); } catch (e) { /* もう外れている */ } }, ((dur || 0.8) + 0.5) * 1000 + Math.max(0, (t - ctx.currentTime) * 1000));
         },
       };
     }
     return {
-      out, bgmBus, seBus, SE_GAIN,
+      out, bgmBus, seBus, SE_GAIN, verbGain, VERB_GAIN,
       get style() { return style; },
       setStyle(s) { if (STYLE[s]) style = s; },
       track,
@@ -307,7 +313,8 @@
       eng = engine(ctx, styleName);
       eng.out.connect(ctx.destination);
     }
-    if (ctx.state === "suspended") ctx.resume().then(sync, () => {});
+    // iPhone の Safari は、電話などで止まると interrupted になる（suspended ではない）
+    if (ctx.state !== "running" && ctx.state !== "closed") ctx.resume().then(sync, () => {});
     sync();
   }
   function sync() {
@@ -342,10 +349,12 @@
       level = l;
       // 「なし」にしたら、鳴っている途中の効果音（和了の和音など、先まで予約した分）もすぐ消す
       if (ctx && eng) {
-        const g = eng.seBus.gain, t = ctx.currentTime;
-        g.cancelScheduledValues(t);
-        g.setValueAtTime(g.value, t);
-        g.linearRampToValueAtTime(l === "off" ? 0 : eng.SE_GAIN, t + 0.03);
+        const t = ctx.currentTime;
+        for (const [g, on] of [[eng.seBus.gain, eng.SE_GAIN], [eng.verbGain.gain, eng.VERB_GAIN]]) { // 残響も止める
+          g.cancelScheduledValues(t);
+          g.setValueAtTime(g.value, t);
+          g.linearRampToValueAtTime(l === "off" ? 0 : on, t + 0.03);
+        }
       }
       sync();
     },
