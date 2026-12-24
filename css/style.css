@@ -224,6 +224,16 @@ button { font-family: inherit; color: inherit; }
   box-shadow: 0 calc(var(--u) * 0.2) calc(var(--u) * 0.4) rgba(0, 0, 0, .5);
 }
 .stick::after { content: ""; position: absolute; left: 50%; top: 50%; width: calc(var(--u) * 0.7); height: calc(var(--u) * 0.7); margin: calc(var(--u) * -0.35); border-radius: 50%; background: #d43a3a; }
+/* オーラスの逆転条件（仕様書 6章⑲。本人決定 2026-12-24。3案の比較画像から A）: 点差を出している間だけ、立直棒の溝の上に重ねる札。
+   溝と同じく、押しても中央の四角を押したことにする */
+.come {
+  pointer-events: none;
+  position: absolute; left: calc(var(--u) * 41.5); width: calc(var(--u) * 17); top: calc(var(--u) * 61.3); height: calc(var(--u) * 2.5);
+  display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * 0.7); white-space: nowrap;
+  border-radius: 99px; background: #1b1206; box-shadow: inset 0 0 0 1px #c9a35c;
+  font-size: calc(var(--u) * 1.9); line-height: 1; color: #ffe08a; font-variant-numeric: tabular-nums;
+}
+.come small { font-size: .72em; color: #cfd8d3; }
 
 /* ---------- アシスト ---------- */
 /* 手牌の印: 上の点＝切っても戻らない（best は受け入れ最多）、右上の菱形＝期待値が最も高い、下の札＝立直者に対する現物・スジ・壁 */
@@ -247,6 +257,7 @@ button { font-family: inherit; color: inherit; }
 .def.gen { background: #7fe7ff; color: #06303a; box-shadow: 0 0 calc(var(--u) * 0.8) #4fd0ff; }
 .def.suji { background: #b9ef8c; color: #183208; }
 .def.kabe { background: rgba(8, 20, 18, .88); color: #ddd2fb; border: 1px solid #b6a6ee; }
+.def.cond { background: #1b1206; color: #ffe08a; border: 1px solid #c9a35c; } /* 逆転条件（.come）の見本。アシストの板の一覧だけに出す */
 .pos0 .hand .tile .ev-mk {
   position: absolute; right: calc(var(--u) * -0.4); top: calc(var(--u) * -0.4); z-index: 2; pointer-events: none;
   width: calc(var(--u) * 1.3); height: calc(var(--u) * 1.3); transform: rotate(45deg);

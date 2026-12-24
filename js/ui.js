@@ -52,7 +52,7 @@
   const cleanName = (s, fallback) => (typeof s === "string" ? s.trim().slice(0, NAME_MAX) : "") || fallback;
 
   // アシストの入・切（仕様書 6章 A2）。部屋主（1人用は自分）が席ごとに4つのまとまりを入・切する。参加者は部屋主から届いた値を使い、自分では変えない。
-  //   cut 切る牌のヒント（進む牌の印・切る牌に触れたときの帯・期待値）　hand 手の状態（シャンテン数・待ち・役と点数・役なし・狙える役）
+  //   cut 切る牌のヒント（進む牌の印・切る牌に触れたときの帯・期待値）　hand 手の状態（シャンテン数・待ち・役と点数・役なし・狙える役・オーラスの逆転条件）
   //   guard 守りと鳴き（現物・スジ・壁の印・鳴く前の知らせ・鳴くと進む印）　aux 補助ボタン（自動和了・ツモ切り・鳴かない）
   //   ここに無いもの（同じ牌を光らせる・結果の役の説明・フリテンの札・ドラの光・点差・立直後の自動ツモ切り・鳴く牌の強調）は、いつも全員に働く。
   const ASSIST_GROUPS = [["cut", "切る牌のヒント"], ["hand", "手の状態"], ["guard", "守りと鳴き"], ["aux", "補助ボタン"]];
@@ -383,9 +383,10 @@
   let uiMode = "normal"; // normal | riichi（立直で切る牌を選ぶ）| choose（鳴き方・槓する牌を選ぶ）
   let choices = [];
   let selected = null; // タッチで1回目に選んだ牌
-  let showDiff = false; // 他家の点数の札に、自分との点差を出しているか（中央の四角を押すと出し、DIFF_MS たつと点数に戻る）
+  let showDiff = false; // 他家の点数の札に、自分との点差を出しているか（中央の四角を押すと出し、DIFF_MS（逆転条件も出すときは COME_MS）たつと点数に戻る）
   let diffTimer = null;
   const DIFF_MS = 3000; // 点差を出してから点数に戻るまで（仕様書 6.5章）
+  const COME_MS = 6000; // 最後の局で、点差と一緒に逆転条件も出すとき（仕様書 6章⑲）
   // アシスト（仕様書 6章）。計算は assist.js が、届いた view だけから行う
   let guestAssist = cleanAssist(null); // 参加者: 部屋主から届いた自分の席の入・切
   const myAssist = () => (mode === "guest" ? guestAssist : settings.assistSeats[0]); // 部屋主・1人用の自分は席0
@@ -716,7 +717,8 @@
     if (hoverId !== null && !v.hand.includes(hoverId) && v.drawn !== hoverId) hoverId = hoverKind = null;
     const dora = v.doraInd.map(t => MJ.doraOf(kindOf(t)));
     let h = '<div class="felt"></div>' + centerHtml();
-    for (let pos = 0; pos < 4; pos++) h += seatHtml((ME + pos) % 4, pos, dora);
+    const come = comeNow();
+    for (let pos = 0; pos < 4; pos++) h += seatHtml((ME + pos) % 4, pos, dora, come);
     h += `<div class="assist">${assistInner()}</div>` + callNoteHtml() + actionsHtml();
     syncLoops(board);
     const fxb = fxQ.length ? fxBefore() : null;
@@ -753,6 +755,17 @@
       <div class="${doraClass(n)}">${doraTiles.join("")}</div>
       <div class="sub">残り ${v.liveLeft}</div>
     </div></div>`;
+  }
+  /** いま出す逆転条件（仕様書 6章⑲）。点差を出している間だけ。最後の局でないとき・「手の状態」が切の席では null（点差だけになる）。 */
+  function comeNow() {
+    if (!(showDiff && v && myAssist().hand)) return null;
+    try { return Assist.comeback(v); } catch (e) { console.error(e); return null; } // アシストの計算でつまずいても、対局は止めない
+  }
+  /** 逆転条件の札（立直棒の溝の上）。come は comeNow() の結果。自分の側はツモ、ほかの席の側はその人からのロンで、1位で終わるのに要る和了の大きさ。 */
+  function comeHtml(come, seat, pos) {
+    if (!come) return "";
+    const c = pos === 0 ? come.tsumo : come.ron[seat];
+    return `<div class="come"><small>${pos === 0 ? "ツモ" : "ロン"}</small><b>${!c ? "届かない" : c.any ? "どれでも" : c.limit || c.points.toLocaleString("en-US")}</b></div>`;
   }
   const isDora = (id, dora) => dora.includes(kindOf(id)) || isRed(id);
   // 最後の捨て牌が落ちて着く動き（style.css の .drop）。新しい捨て牌を初めて描いた時刻を覚え、動いている間に描き直しても続きから動かす
@@ -821,7 +834,7 @@
     if (!fxStart.has(key)) { if (fxStart.size > 8) fxStart.clear(); fxStart.set(key, now); }
     return `style="--fxd:${-Math.round(now - fxStart.get(key))}ms"`;
   }
-  function seatHtml(seat, pos, dora) {
+  function seatHtml(seat, pos, dora, come) {
     let hand;
     // 和了った人の手は、局の結果の間、卓の上で開けて和了牌に演出をかける。ツモの和了牌は手の右に離して置く。
     // ロンの和了牌は河に置いたまま、河の牌に演出をかける（riverHtml。本人の注文 2026-12-07）。槍槓の牌は河に無いので手の右に置く
@@ -882,7 +895,7 @@
     return `<div class="seat pos${pos}">
       ${riverHtml(seat, dora)}
       <div class="plate ${seat === v.oya ? "oya" : ""} ${turn ? "turn" : ""}${oyaFx}"><span class="wind">${wind}</span>${score}</div>
-      <div class="stick-slot"></div>${stick}
+      <div class="stick-slot"></div>${stick}${comeHtml(come, seat, pos)}
       <div class="hand">${hand}</div>
       <div class="melds">${v.melds[seat].map(m => meldHtml(m, seat, "", id => (isDora(id, dora) ? " dora" : ""))).join("")}</div>
       ${pos !== 0 && mode !== "solo" ? `<div class="pname"><span>${esc(v.names[seat])}</span></div>` : ""}
@@ -1486,7 +1499,7 @@
     // 中央の四角（四隅の点数の札も中央の四角の中にある）: 自分との点差を出す。出している間に押すと、すぐ点数に戻る
     if (e.target.closest(".center, .plate")) { setDiff(!showDiff); render(); }
   });
-  /** 点差を出す・やめる。出したら DIFF_MS たって点数に戻す（盤面を描き直す）。 */
+  /** 点差を出す・やめる。出したら DIFF_MS（逆転条件も出すときは COME_MS）たって点数に戻す（盤面を描き直す）。 */
   function setDiff(on) {
     clearTimeout(diffTimer);
     diffTimer = null;
@@ -1498,7 +1511,7 @@
       if (my !== session || !showDiff) return;
       showDiff = false;
       if (port && v && v.hand) render();
-    }, DIFF_MS);
+    }, comeNow() ? COME_MS : DIFF_MS);
   }
   // マウスが乗っている牌: 自分の手牌なら帯に「切ったあと」を出し、どの牌でも同じ種類の牌を光らせる（タッチは1回目のタップで選んだ牌が同じ役目）
   function setHover(id, k) {

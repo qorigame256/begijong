@@ -26,6 +26,7 @@
  *            （sure = どう和了っても付く）。exact でなければ「狙える役」と同じ条件の役。noYaku なら空。
  *   Assist.callYaku(pon や chi の配列) → その種類の鳴きで狙える役（鳴き方をまとめたもの）。
  *   Assist.callRows(view) → 鳴きの問いの答え方ごとの表（振り返り用。形は関数の上のコメント）。
+ *   Assist.comeback(view) → オーラスの逆転条件（仕様書 6章⑲）: 和了れば1位で対局が終わる、いちばん小さい和了 {tsumo, ron: [席ごと]}。最後の局でなければ null。
  *   Assist.yakuInfo(役名) → [読み, 一言の説明]。
  *   Assist.handState(手牌の id, 副露の数) → {shanten, waits: [待ちの種類]}（振り返りの相手の手。形だけを見る。上のコメントのとおり view の外の手を渡す唯一の関数）。
  *   Assist.formShanten(form, 枚数[34]) → 変則手の形（Assist.FORMS の1つ）だけで数えたシャンテン数。Assist.analyze(view, form) は切る牌ごとの表をその形で数える（何切る問題の変則手）。
@@ -643,6 +644,60 @@
     return { verdict, riichi: n, shanten: shanten, safe };
   }
 
+  // ---------- オーラスの逆転条件（仕様書 6章⑲） ----------
+  const GOAL_OVER = 5000; // 延長の目標 = 4人の持ち点の平均 + 5,000（game.js の GOAL_OVER と同じ。assist.js は calc.js しか読まないので写して持つ）
+  const LAST_WIND = { east: 0, south: 1, full: 3 }; // 対局の長さごとの最後の場風（game.js の nextRound と同じ）
+  const LIMIT_NAME = { 2000: "満貫", 3000: "跳満", 4000: "倍満", 6000: "三倍満", 8000: "役満" };
+  /**
+   * 条件に出す和了の基本点を小さい順に。満貫未満は60符まで（平和ツモの20符・七対子の25符を含む）。
+   * 70符からの珍しい手（子の4,500点・5,800点など）は、初心者が見慣れない点なので条件に出さない（その分だけ、少し大きい点が出ることがある）。
+   */
+  function winBases(tsumo) {
+    const out = new Set(Object.keys(LIMIT_NAME).map(Number));
+    for (let han = 1; han <= 4; han++) {
+      for (const fu of [20, 25, 30, 40, 50, 60]) {
+        if (fu === 20 && !(tsumo && han >= 2)) continue; // 20符は平和のツモだけ
+        if (fu === 25 && han < (tsumo ? 3 : 2)) continue; // 七対子は2飜（ツモなら3飜）から
+        out.add(MJ.basePoints(han, fu, 0));
+      }
+    }
+    return [...out].sort((a, b) => a - b);
+  }
+  const TSUMO_BASES = winBases(true), RON_BASES = winBases(false);
+  /**
+   * 最後の局（オーラスと延長の局）で、和了れば1位で対局が終わる、いちばん小さい和了。最後の局でない・局の途中でないなら null。
+   * → {tsumo: 条件 | null, ron: [席ごとの条件 | null]}。条件 = {base, points, limit, any}。null は役満でも届かない（自分の席の分も null）。
+   *   points: 和了の点（本場・供託を除く。ツモは3人から受け取る合計。結果の板の点と同じ数え方）、limit: 満貫〜役満の名前（満貫未満は null）、
+   *   any: いちばん安い和了でも足りる。
+   * 本場・供託・同点の順（起家に近い人が上）・延長の目標・飛びは game.js の nextRound と同じ決まりで見る。
+   * 見ないもの: ダブロン・包・牌操作の満貫以上の倍率（view に入らない。参加者に牌操作を知らせない決まりのため）。
+   */
+  function comeback(view) {
+    const wind = view ? LAST_WIND[view.length] : undefined;
+    if (wind === undefined || !(view.phase === "turn" || view.phase === "call")) return null;
+    const extension = view.bakaze > wind;
+    if (!extension && !(view.bakaze === wind && view.kyoku === 3)) return null;
+    const me = view.seat, isOya = view.oya === me, goal = view.start + GOAL_OVER;
+    const hb = view.honba * view.honbaPts, pot = view.kyotaku * view.kyotakuPts;
+    const near = s => (s - view.chicha + 4) % 4; // 小さいほど起家に近い
+    const ends = (base, from) => { // from: 放銃する席（ツモなら null）
+      const sc = view.scores.slice(), pay = MJ.payment(base, isOya, from === null);
+      const move = (o, amt) => { sc[o] -= amt; sc[me] += amt; };
+      if (from !== null) move(from, pay.total + hb);
+      else for (let o = 0; o < 4; o++) if (o !== me) move(o, (isOya ? pay.each : o === view.oya ? pay.oya : pay.ko) + hb / 3);
+      sc[me] += pot;
+      if (![0, 1, 2, 3].every(o => o === me || sc[me] > sc[o] || (sc[me] === sc[o] && near(me) < near(o)))) return false;
+      if (sc[me] >= goal || sc.some(x => x < 0)) return true;
+      // 目標に届かなくても終わるのは、子の和了で親が流れる、全荘戦のオーラスか延長の4局目
+      return !isOya && (extension ? view.kyoku === 3 : view.length === "full");
+    };
+    const least = from => {
+      const bases = from === null ? TSUMO_BASES : RON_BASES, i = bases.findIndex(b => ends(b, from));
+      return i < 0 ? null : { base: bases[i], points: MJ.payment(bases[i], isOya, from === null).total, limit: LIMIT_NAME[bases[i]] || null, any: i === 0 };
+    };
+    return { tsumo: least(null), ron: [0, 1, 2, 3].map(o => (o === me ? null : least(o))) };
+  }
+
   // ---------- 鳴きの前に見ること ----------
   /**
    * 鳴いたあとの手（c: 手の中、melds: 鳴いた分を含む副露）に、役の付く和了り方が残るか。
@@ -826,5 +881,5 @@
     return rows;
   }
 
-  return { analyze, handState, formShanten, FORMS, tenpaiAfter, tenpaiByDraw, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, callEvInputs, evKey, yakuInfo, YAKU, CHANCE };
+  return { analyze, handState, formShanten, FORMS, tenpaiAfter, tenpaiByDraw, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, callEvInputs, evKey, yakuInfo, YAKU, CHANCE, comeback, TSUMO_BASES, RON_BASES };
 });
