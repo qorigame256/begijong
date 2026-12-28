@@ -733,6 +733,22 @@
       this.rng.state(snap.rng);
     }
 
+    // ---------- つづきから（仕様書 6.16章） ----------
+    /** 対局の中身（loadData に渡す）。写しは作らない（table.js の save がすぐ文字にする）。できごとと乱数は別に持つ。 */
+    saveData() {
+      const own = {}, rig = {};
+      for (const k of Object.keys(this)) if (!SNAP_SKIP.has(k)) own[k] = this[k];
+      for (const k of RIG_SNAP) rig[k] = this.rig[k];
+      return { own, rig, rng: this.rng.state(), rigConfig: this.rig.config };
+    }
+    /** saveData の中身を入れる。牌操作の設定は、作るときに渡したもの（いまの設定）のまま効かせる（一手戻すと同じ）。 */
+    loadData(d) {
+      Object.assign(this, d.own);
+      Object.assign(this.rig, d.rig);
+      this.rig.afterRestore(d.rigConfig);
+      this.rng.state(d.rng);
+    }
+
     // ---------- 局の移り変わりと終局 ----------
     rankOrder() {
       return [0, 1, 2, 3].sort((a, b) =>

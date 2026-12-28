@@ -12,6 +12,8 @@
  *   t.setConnected(seat, bool)                 切断中の人の席は CPU が代わりに打つ。戻ったらいまの状態を送り直す
  *   t.resync(seat)                             その席へいまの状態を送り直す
  *   t.endPackets()                             人の席（席0を除く）の最後の packet {席: packet}（届いたと返事が来るまで、名乗り直すたびに送る）
+ *   t.save()                                   つづきから（仕様書 6.16章）: いまの対局の中身（Table.pack で文字にする）。続けられない間は null
+ *   Table.resume(data, opts)                   save の中身から卓を作り直す（opts は new Table と同じ。start() で続きから進む）
  *   t.setRig(config) / t.setOpenHands(bool) / t.stop()
  *
  * 人の席へ送る packet（JSON にできる値だけ。袋の中身は入れない。ほかの席の手は open だけ）:
@@ -68,6 +70,43 @@
     }
   }
 
+  // ---------- つづきから（仕様書 6.16章）: 対局の中身を文字にする ----------
+  // JSON だけでは Set・undefined が消え、2か所から指している同じもの（袋の r.pool と rig.pool、問いの g.pending と askObj など）が別々になるので、
+  // もの1つずつに番号を付けて並べる。値の形: 数・文字・true/false・null はそのまま、[番号] はもの、[] は undefined
+  function pack(value) {
+    const nodes = [], seen = new Map();
+    const enc = x => {
+      if (x === undefined) return [];
+      if (x === null || typeof x === "string" || typeof x === "boolean") return x;
+      if (typeof x === "number") { if (!isFinite(x)) throw new Error("保存できない数です"); return x; }
+      if (typeof x !== "object") throw new Error("保存できない値です");
+      if (seen.has(x)) return [seen.get(x)];
+      const i = nodes.length, node = [];
+      seen.set(x, i); nodes.push(node);
+      if (Array.isArray(x)) { node.push("a"); for (let k = 0; k < x.length; k++) node.push(enc(x[k])); }
+      else if (x instanceof Set) { node.push("s"); for (const y of x) node.push(enc(y)); }
+      else if (Object.getPrototypeOf(x) === Object.prototype) { node.push("o"); for (const k of Object.keys(x)) node.push(k, enc(x[k])); }
+      else throw new Error("保存できないものです");
+      return [i];
+    };
+    const root = enc(value);
+    return JSON.stringify([root, nodes]);
+  }
+  function unpack(text) {
+    const [root, nodes] = JSON.parse(text);
+    const objs = nodes.map(n => (n[0] === "a" ? [] : n[0] === "s" ? new Set() : {}));
+    const dec = x => (!Array.isArray(x) ? x : x.length ? objs[x[0]] : undefined);
+    nodes.forEach((n, i) => {
+      const o = objs[i];
+      if (n[0] === "a") for (let k = 1; k < n.length; k++) o.push(dec(n[k]));
+      else if (n[0] === "s") for (let k = 1; k < n.length; k++) o.add(dec(n[k]));
+      else for (let k = 1; k < n.length; k += 2) o[n[k]] = dec(n[k + 1]);
+    });
+    return dec(root);
+  }
+  // save がそのまま残す卓の項目
+  const SAVE_KEYS = ["ask", "askObj", "askHands", "round", "tally", "tallied", "confirmed", "cpuCall", "hold", "moved"];
+
   class Table {
     constructor(opts) {
       this.g = new Game(opts.game);
@@ -103,6 +142,8 @@
       this.undos = []; // 一手戻す先（仕様書 6.15章）。この局の、人が自分で答える直前の状態 {g, ask, ...}。局が変わったら空にする
       this.undone = [null, null, null, null]; // 次に配る packet の undone
       this.undoSeq = 0; // 一手戻した回数（Mortal の答えを待つ間に戻したかを見分ける）
+      this.moved = false; // 人が自分で1回でも答えた・局の結果を見終えた（つづきからの保存を始める目印。仕様書 6.16章）
+      this.resumed = false; // 保存した対局の続き（resume が作った卓）
       this.dropWait = null; // Mortal の答えを待つのをやめさせる（_cpuAnswer）
     }
 
@@ -228,7 +269,7 @@
       if (!this.alive || !this._isHuman(seat) || !msg || typeof msg !== "object") return;
       const g = this.g;
       if (msg.t === "next") {
-        if (g.phase === "roundEnd") { this.confirmed.add(seat); this._wake(); }
+        if (g.phase === "roundEnd") { this.confirmed.add(seat); this.moved = true; this._wake(); }
         return;
       }
       if (msg.t === "undo") { this.undo(seat); return; }
@@ -245,6 +286,7 @@
         return this._sendTo(seat, true);
       }
       if (save) this.undos.push(save);
+      if (!msg.auto) this.moved = true;
       if (action.type === "discard") this.pause = true;
       this.dirty = true;
       this._wake();
@@ -286,6 +328,40 @@
       if (this.dropWait) this.dropWait();
       this._wake();
       return true;
+    }
+
+    // ---------- つづきから（仕様書 6.16章） ----------
+    /** いまの対局の中身（同じものを指すままなので、すぐ Table.pack で文字にする）。対局が動いていなければ null。 */
+    save() {
+      const g = this.g, mo = this.mortal, u = this.undos;
+      if (!this.alive || !g.r || g.phase === "gameEnd") return null;
+      // できごとは、まだ配っていない分・Mortal に渡していない分と、一手戻す先から後ろだけを残す（番号は base を引いて詰める）
+      const seats = [0, 1, 2, 3].filter(s => this.human[s]);
+      const base = Math.min(g.events.length, ...seats.map(s => this.evSent[s]), ...(mo ? mo.fed : []),
+        ...u.map(x => Math.min(x.g.events, ...(x.mortal ? x.mortal.fed : []))));
+      const out = {
+        g: g.saveData(), events: g.events.slice(base), evSent: this.evSent.map(n => Math.max(0, n - base)),
+        humans: seats, cpu: this.cpuLevel, cpuRng: this.cpuRng.state(),
+        mortal: mo ? { logs: mo.logs.map(l => l.save()), fed: mo.fed.map(n => n - base) } : null,
+        undos: u.map(x => Object.assign({}, x, {
+          g: Object.assign({}, x.g, { events: x.g.events - base }),
+          mortal: x.mortal ? { logs: x.mortal.logs, fed: x.mortal.fed.map(n => n - base) } : null,
+        })),
+      };
+      for (const k of SAVE_KEYS) out[k] = this[k];
+      return out;
+    }
+    static resume(d, opts) {
+      const t = new Table(Object.assign({}, opts, { humans: d.humans }));
+      t.g.loadData(d.g);
+      t.g.events = d.events;
+      t.evSent = d.evSent;
+      t.cpuRng.state(d.cpuRng);
+      t.undos = d.undos;
+      if (t.mortal && d.mortal) { d.mortal.logs.forEach((s, i) => t.mortal.logs[i].load(s)); t.mortal.fed = d.mortal.fed; }
+      for (const k of SAVE_KEYS) t[k] = d[k];
+      t.resumed = true;
+      return t;
     }
 
     setConnected(seat, on) {
@@ -364,7 +440,7 @@
     }
     async _loop(my) {
       const g = this.g, T = this.timing;
-      this._startRound(true);
+      if (this.resumed) this.dirty = true; else this._startRound(true);
       this._push();
       await this._sleep(T.announce);
       // 待ったあとは必ず最初から状態を見直す（待つ間に、人の行動・切断・復帰で状態が変わる）
@@ -443,5 +519,7 @@
 
   Table.TIMING = TIMING;
   Table.cleanAction = cleanAction;
+  Table.pack = pack;
+  Table.unpack = unpack;
   return Table;
 });

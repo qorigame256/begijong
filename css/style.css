@@ -786,6 +786,8 @@ button { font-family: inherit; color: inherit; }
 #roomBox, #guestBox { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 #roomBox:empty { display: none; }
 .home-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
+#resumeBtn { width: min(100%, 418px); } /* 下の2つのボタンを並べた幅 */
+#resumeBtn small { display: block; margin-top: 4px; font-family: var(--sans); font-weight: 400; font-size: 13px; letter-spacing: .04em; text-indent: 0; color: #cfd8d3; }
 .room { width: min(100%, 720px); padding: 14px 18px; border-radius: 14px; background: rgba(0, 0, 0, .28); border: 1px solid rgba(216, 181, 106, .45); }
 .room-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .room-head .ttl { font-family: var(--serif); font-weight: 700; font-size: 20px; letter-spacing: .2em; color: var(--gold2); }

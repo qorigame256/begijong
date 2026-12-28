@@ -1308,6 +1308,7 @@
     l.marked = on;
     l.scene.marked = on;
     saveMark();
+    saveSolo(); // つづきからで、付けた印が一覧に残るように
   }
   /**
    * 打牌の自動チェック（仕様書 6.11章）: この局の本人が切った打牌（立直後・補助ボタンの自動の打牌を除く）から、差のいちばん大きい1つを振り返りに入れる。
@@ -2436,6 +2437,68 @@
     if (table) table.stop();
     table = null;
   }
+  // ---------- つづきから（仕様書 6.16章。1人用の対局だけ） ----------
+  // 端末に1つだけ残す。1行目は見出し（はじめの画面のボタンに出す分）、2行目が対局の中身（Table.pack）。
+  // 対局の持ち方（game.js・table.js の save・下の ui の形）を変えて前の保存を読めなくしたら SOLO_V を上げる（前の版の保存はボタンを出さない）
+  const SOLO_STORE = "settai-mahjong-solo" + AS, SOLO_V = 1;
+  let soloId = null; // いまの1人用の対局の番号（ほかのタブの対局の保存を消さないため）
+  /** 保存の見出し {v, id, length, bakaze, kyoku, honba, score}。無い・読めない・前の版なら null。 */
+  function soloHead() {
+    try {
+      const s = localStorage.getItem(SOLO_STORE), h = s && JSON.parse(s.slice(0, s.indexOf("\n")));
+      return h && h.v === SOLO_V ? h : null;
+    } catch (e) { return null; }
+  }
+  /** いまの1人用の対局を端末に残す（packet を受けるたび）。自分で1回答えるまでは残さない（間違えて「対局開始」を押しても、前の対局の続きが消えないように）。 */
+  function saveSolo() {
+    if (mode !== "solo" || !table || !table.moved || !v) return;
+    try {
+      const t = table.save();
+      if (!t) return;
+      const g = table.g;
+      const head = { v: SOLO_V, id: soloId, length: g.length, bakaze: g.bakaze, kyoku: g.kyoku, honba: g.honba, score: g.scores[0] };
+      const ui = { seenRound, mark: Object.assign({}, mark, { listOpen: false }), mlog: mlog ? mlog.save() : null, mlogSaves };
+      localStorage.setItem(SOLO_STORE, JSON.stringify(head) + "\n" + Table.pack({ t, ui }));
+    } catch (e) { console.error(e); } // 残せなくても対局は続ける
+  }
+  function dropSolo() {
+    const h = soloHead();
+    if (h && h.id !== soloId) return;
+    try { localStorage.removeItem(SOLO_STORE); } catch (e) { /* 何もしない */ }
+  }
+  /** 1人用の卓の、画面とのつなぎ。 */
+  const soloWire = () => ({
+    mortal: mortalCl, Mortal, openHands: settings.openHands, timing: tableTiming(), onError: showError,
+    send(seat, p) { receive(clone(p)); saveSolo(); },
+    onEnd: dropSolo, // 1人用は戦績に数えない
+  });
+  /** 保存した対局の続きを始める。 */
+  function resumeGame() {
+    const head = soloHead();
+    if (!head || room || mode === "guest") return drawHome();
+    let d, t;
+    try {
+      const s = localStorage.getItem(SOLO_STORE);
+      d = Table.unpack(s.slice(s.indexOf("\n") + 1));
+      const cpu = d.t.cpu === "mortal" && !mortalOk ? "strong" : d.t.cpu; // 箱につながらなければ「強い」（対局を始めるときと同じ）
+      t = Table.resume(d.t, Object.assign(soloWire(), { cpu, game: { rig: settings.rig } }));
+    } catch (e) {
+      console.error(e);
+      try { localStorage.removeItem(SOLO_STORE); } catch (err) { /* 何もしない */ } // 開けない保存のボタンを残さない
+      homeNote = "対局の続きを開けませんでした";
+      return drawHome();
+    }
+    stopTable();
+    mode = "solo";
+    soloId = head.id;
+    openGame(msg => table && table.submit(0, msg));
+    seenRound = d.ui.seenRound; // 同じ局の続きなので、受け取ったときに「迷った」の一覧などを空にしない
+    Object.assign(mark, d.ui.mark);
+    if (mortalOk && d.ui.mlog) { mlog = new Mortal.Log(0); mlog.load(d.ui.mlog); mlogSaves = d.ui.mlogSaves; }
+    table = t;
+    table.start();
+  }
+
   /** 対局を始める（1人用、または部屋主として）。 */
   function startGame() {
     if (mode === "guest") return;
@@ -2462,13 +2525,18 @@
     } else game.names = ["あなた", "CPU 下家", "CPU 対面", "CPU 上家"];
     const my = { gid: room ? room.gid : 0 };
     openGame(msg => table && table.submit(0, msg));
+    if (!room) {
+      soloId = randomText(12, "abcdefghijklmnopqrstuvwxyz0123456789");
+      table = new Table(Object.assign(soloWire(), { game, humans, cpu: cpuLevel() }));
+      return table.start();
+    }
     table = new Table({
       game, humans, cpu: cpuLevel(), mortal: mortalCl, Mortal, openHands: settings.openHands, timing: tableTiming(), onError: showError,
       send(seat, p) {
         if (seat === 0) receive(clone(p));
         else if (room && room.seatId[seat]) room.net.send({ t: "state", gid: my.gid, p }, room.seatId[seat]);
       },
-      onEnd(sum) { // 1人用は戦績に数えない
+      onEnd(sum) {
         if (!room) return;
         try { recordStats(sum, my.gid); } catch (e) { console.error(e); } // 戦績でつまずいても、部屋は対局の終わりへ進める
         // 席にいた人へ、最後の画面を届いたと返事（got）が来るまで、名乗り直すたびに送る（仕様書 5章。
@@ -2479,7 +2547,7 @@
       },
     });
     table.start();
-    if (room) sendLobby();
+    sendLobby();
   }
   /** 対局をやめて、はじめの画面（部屋があれば部屋）へ戻る。 */
   function quitGame() {
@@ -2844,6 +2912,10 @@
       return setHtml($("#guestBox"), h);
     }
     $("#roomBtn").classList.toggle("hidden", !!room || !relayUrl());
+    // つづきから（仕様書 6.16章）: 途中の1人用の対局が残っているとき。部屋を開いている間は出さない
+    const solo = room ? null : soloHead();
+    $("#resumeBtn").classList.toggle("hidden", !solo);
+    if (solo) $("#resumeInfo").textContent = `${Mahjong.LENGTH_NAME[solo.length] || ""} ${roundName(solo)}${solo.honba ? ` ${solo.honba}本場` : ""}　${Number(solo.score).toLocaleString("ja-JP")}点`;
     let h = note;
     if (room) {
       const seats = [1, 2, 3].map(s => {
@@ -3020,6 +3092,7 @@
     drawSoundBtn();
   });
   $("#startBtn").addEventListener("click", () => { homeNote = ""; startGame(); });
+  $("#resumeBtn").addEventListener("click", () => { homeNote = ""; resumeGame(); });
   $("#roomBtn").addEventListener("click", () => { homeNote = ""; openRoom(null); });
   $("#rigBtn").addEventListener("click", () => { modalRig.draw(); $("#rigModal").classList.remove("hidden"); });
   $("#rigClose").addEventListener("click", () => $("#rigModal").classList.add("hidden"));
