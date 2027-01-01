@@ -108,10 +108,12 @@
   const mortalWanted = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) || settings.mortal;
   /** 箱につながるかを確かめ直す（はじめの画面を出すたび。対局中は確かめない）。 */
   let mortalProbedAt = -1e9;
+  let mortalProbe = null; // 返事を待っている確かめ（Promise）。待っていなければ null
   function probeMortal() {
     if (!mortalWanted() || performance.now() - mortalProbedAt < 3000) return;
     mortalProbedAt = performance.now();
-    mortalCl.health().then(ok => {
+    const p = mortalProbe = mortalCl.health().then(ok => {
+      if (mortalProbe === p) mortalProbe = null;
       if (ok === mortalOk) return;
       mortalOk = ok;
       if (!$("#home").classList.contains("hidden")) drawHome();
@@ -385,6 +387,7 @@
   let selected = null; // タッチで1回目に選んだ牌
   let showDiff = false; // 他家の点数の札に、自分との点差を出しているか（中央の四角を押すと出し、DIFF_MS（逆転条件も出すときは COME_MS）たつと点数に戻る）
   let diffTimer = null;
+  let diffAt = 0; // 点差を出した時刻
   const DIFF_MS = 3000; // 点差を出してから点数に戻るまで（仕様書 6.5章）
   const COME_MS = 6000; // 最後の局で、点差と一緒に逆転条件も出すとき（仕様書 6章⑲）
   // アシスト（仕様書 6章）。計算は assist.js が、届いた view だけから行う
@@ -1043,6 +1046,7 @@
     if (!myAssist().aux) auto.win = auto.tsumogiri = auto.noCall = false; // 見えないボタンで自動に答え続けない
     refreshAssist();
     drawAux();
+    armDiff();
     if (port && v) render();
   }
   /**
@@ -1502,17 +1506,22 @@
   });
   /** 点差を出す・やめる。出したら DIFF_MS（逆転条件も出すときは COME_MS）たって点数に戻す（盤面を描き直す）。 */
   function setDiff(on) {
+    showDiff = on;
+    diffAt = performance.now();
+    armDiff();
+  }
+  /** 点差を点数に戻す時刻を決め直す（出した時刻から数える。出している間に「手の状態」の入・切が変わったときも呼ぶ）。 */
+  function armDiff() {
     clearTimeout(diffTimer);
     diffTimer = null;
-    showDiff = on;
-    if (!on) return;
+    if (!showDiff) return;
     const my = session;
     diffTimer = setTimeout(() => {
       diffTimer = null;
       if (my !== session || !showDiff) return;
       showDiff = false;
       if (port && v && v.hand) render();
-    }, comeNow() ? COME_MS : DIFF_MS);
+    }, diffAt + (comeNow() ? COME_MS : DIFF_MS) - performance.now());
   }
   // マウスが乗っている牌: 自分の手牌なら帯に「切ったあと」を出し、どの牌でも同じ種類の牌を光らせる（タッチは1回目のタップで選んだ牌が同じ役目）
   function setHover(id, k) {
@@ -2457,7 +2466,7 @@
       if (!t) return;
       const g = table.g;
       const head = { v: SOLO_V, id: soloId, length: g.length, bakaze: g.bakaze, kyoku: g.kyoku, honba: g.honba, score: g.scores[0] };
-      const ui = { seenRound, mark: Object.assign({}, mark, { listOpen: false }), mlog: mlog ? mlog.save() : null, mlogSaves };
+      const ui = { seenRound, mark: Object.assign({}, mark, { listOpen: false }), mlog: mlog ? mlog.save() : null, mlogSaves, undoneAsk };
       localStorage.setItem(SOLO_STORE, JSON.stringify(head) + "\n" + Table.pack({ t, ui }));
     } catch (e) { console.error(e); } // 残せなくても対局は続ける
   }
@@ -2472,16 +2481,38 @@
     send(seat, p) { receive(clone(p)); saveSolo(); },
     onEnd: dropSolo, // 1人用は戦績に数えない
   });
+  /**
+   * 「つづきから」を押した。CPU が Mortal の対局で、箱につながるかの返事がまだなら、返事を待ってから開く
+   * （待たずに開くと「強い」に替わり、その強さで保存し直されて Mortal に戻らない。仕様書 6.16章）。
+   */
+  async function pressResume() {
+    const btn = $("#resumeBtn"), my = session;
+    homeNote = "";
+    if (mortalProbe) {
+      let cpu = null;
+      try { const s = localStorage.getItem(SOLO_STORE); cpu = Table.unpack(s.slice(s.indexOf("\n") + 1)).t.cpu; } catch (e) { /* 読めない保存は resumeGame が知らせる */ }
+      if (cpu === "mortal") {
+        btn.disabled = true;
+        try { await mortalProbe; } finally { btn.disabled = false; }
+        if (my !== session || $("#home").classList.contains("hidden")) return; // 待つ間にほかの対局を始めた
+      }
+    }
+    resumeGame();
+  }
   /** 保存した対局の続きを始める。 */
   function resumeGame() {
     const head = soloHead();
     if (!head || room || mode === "guest") return drawHome();
-    let d, t;
+    let d, t, log = null;
     try {
       const s = localStorage.getItem(SOLO_STORE);
       d = Table.unpack(s.slice(s.indexOf("\n") + 1));
       const cpu = d.t.cpu === "mortal" && !mortalOk ? "strong" : d.t.cpu; // 箱につながらなければ「強い」（対局を始めるときと同じ）
       t = Table.resume(d.t, Object.assign(soloWire(), { cpu, game: { rig: settings.rig } }));
+      // 画面の分も、対局の画面へ移る前に確かめる（移ったあとで読めないと、空の卓で止まる）
+      const u = d.ui, m = u && u.mark;
+      if (!(m && Array.isArray(m.round) && m.saved instanceof Set && Array.isArray(u.mlogSaves) && Number.isInteger(u.seenRound))) throw new Error("保存の画面の分を読めません");
+      if (mortalOk && u.mlog) { log = new Mortal.Log(0); log.load(u.mlog); }
     } catch (e) {
       console.error(e);
       try { localStorage.removeItem(SOLO_STORE); } catch (err) { /* 何もしない */ } // 開けない保存のボタンを残さない
@@ -2494,7 +2525,8 @@
     openGame(msg => table && table.submit(0, msg));
     seenRound = d.ui.seenRound; // 同じ局の続きなので、受け取ったときに「迷った」の一覧などを空にしない
     Object.assign(mark, d.ui.mark);
-    if (mortalOk && d.ui.mlog) { mlog = new Mortal.Log(0); mlog.load(d.ui.mlog); mlogSaves = d.ui.mlogSaves; }
+    if (d.ui.undoneAsk !== undefined) undoneAsk = d.ui.undoneAsk; // 一手戻して選び直す問いには、続けたあとも自動で答えない（仕様書 6.15章。この欄が無い前の版の保存も読む）
+    if (log) { mlog = log; mlogSaves = d.ui.mlogSaves; }
     table = t;
     table.start();
   }
@@ -3092,7 +3124,7 @@
     drawSoundBtn();
   });
   $("#startBtn").addEventListener("click", () => { homeNote = ""; startGame(); });
-  $("#resumeBtn").addEventListener("click", () => { homeNote = ""; resumeGame(); });
+  $("#resumeBtn").addEventListener("click", () => pressResume());
   $("#roomBtn").addEventListener("click", () => { homeNote = ""; openRoom(null); });
   $("#rigBtn").addEventListener("click", () => { modalRig.draw(); $("#rigModal").classList.remove("hidden"); });
   $("#rigClose").addEventListener("click", () => $("#rigModal").classList.add("hidden"));

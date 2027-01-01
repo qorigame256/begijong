@@ -881,5 +881,5 @@
     return rows;
   }
 
-  return { analyze, handState, formShanten, FORMS, tenpaiAfter, tenpaiByDraw, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, callEvInputs, evKey, yakuInfo, YAKU, CHANCE, comeback, TSUMO_BASES, RON_BASES };
+  return { analyze, handState, formShanten, FORMS, tenpaiAfter, tenpaiByDraw, callInfo, callYaku, callRows, chances, toitoiShanten, visibleCounts, safeKinds, defense, isSuji, isKabe, DEF, evInput, callEvInputs, evKey, yakuInfo, YAKU, CHANCE, comeback };
 });
